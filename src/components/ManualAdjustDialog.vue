@@ -1,344 +1,393 @@
 <script setup lang="ts">
-/**
- * 排班手动调整对话框（S3 第一片 / F04 / FE-08，2026-10-26）。
- *
- * 打开于"已写入"网格的某个格子：查看当前值班（含来源/锁定/例外标记）、
- * 添加候选（逐人给出可排/不可排与原因）、移除、跨格移动、锁定/解锁、
- * 短段例外登记。所有写入走 manualAdjustService 的原子事务（评价器终态校验 +
- * dataRevision CAS），本组件只做编排与展示（分层纪律：UI 不直接编排数据库）。
- */
-import { computed, ref, watch } from 'vue'
+/** 可视化手动调整：周表只负责选择，确认后才通过服务事务保存。 */
+import { computed, onUnmounted, ref, watch } from 'vue'
 import {
-  ManualAdjustRejected,
-  addManualAssignment,
-  getSlotCandidates,
-  moveAssignment,
-  removeAssignment,
-  setContinuityException,
-  setLocked,
-  type SlotCandidate,
+  addManualAssignment, moveAssignment, removeAssignment, setLocked, setContinuityException,
+  readManualAdjustContext, previewManualPlacement, StaleDataError,
+  type ManualAdjustContext, type ManualPlacement, type ManualOpResult,
 } from '../db/manualAdjustService'
-import { StaleDataError, getDataRevision } from '../db/dataRevision'
-import { assistantRepo, configRepo, dutyScheduleRepo } from '../db/repositories'
-import { buildSlots, normalizeRules } from '../algorithms/types'
-import { DAY_LABELS as GRID_DAY_LABELS_SENTENCE } from '../utils/scheduleGrid'
+import { collectGridDays, collectGridKeys, DAY_LABELS } from '../utils/scheduleGrid'
+import { sectionOrdinal } from '../utils/sectionOrder'
 import type { DutySchedule } from '../db/schema'
 
 const props = defineProps<{
   weekNo: number
-  /** 当前格子上文；null = 关闭 */
   context: { dayOfWeek: number; slotKey: string; label: string } | null
 }>()
-
 const emit = defineEmits<{ changed: [] }>()
-
 const visible = defineModel<boolean>({ default: false })
 
-const rows = ref<DutySchedule[]>([])
-const nameById = ref<Map<number, string>>(new Map())
-const candidates = ref<SlotCandidate[]>([])
+type Position = { dayOfWeek: number; timeSlot: string }
+const input = ref<ManualAdjustContext | null>(null)
 const loading = ref(false)
-/** 本对话框打开时捕获的业务版本（操作 CAS 基准） */
-let baseRevision = 0
-
+const operating = ref(false)
+const loadError = ref('')
+const mode = ref<'move' | 'add'>('move')
+const selectedRowId = ref<number | null>(null)
 const selectedAssistant = ref<number>()
 const exceptionReason = ref('')
+const target = ref<Position | null>(null)
+let loadSequence = 0
 
-/** 移动子表单：moveRowId 有值时展开 */
-const moveRowId = ref<number | null>(null)
-const moveDay = ref(1)
-const moveSlot = ref('c1')
-/** 全部合法时段（移动目标选项），按星期分组 */
-const moveOptions = ref<Array<{ dayOfWeek: number; slotKey: string; label: string }>>([])
-
-const name = (id: number) => nameById.value.get(id) ?? `#${id}`
-
-const currentRows = computed(() =>
-  rows.value
-    .filter((r) => r.dayOfWeek === props.context?.dayOfWeek && r.timeSlot === props.context?.slotKey)
-    .map((r) => ({ row: r, name: name(r.assistantId) })),
-)
-
-const eligibleCandidates = computed(() => candidates.value.filter((c) => c.eligible))
-const blockedCandidates = computed(() => candidates.value.filter((c) => !c.eligible && c.reason !== '已在该时段'))
-
-const title = computed(() =>
-  props.context
-    ? `调整：第 ${props.weekNo} 周 ${GRID_DAY_LABELS_SENTENCE[props.context.dayOfWeek]} ${props.context.label}`
-    : '调整排班',
-)
-
-async function reload() {
-  if (!props.context) return
-  loading.value = true
-  try {
-    const [weekRows, assistants, cands, rulesRaw] = await Promise.all([
-      dutyScheduleRepo.listByWeek(props.weekNo),
-      assistantRepo.list(),
-      getSlotCandidates(props.weekNo, props.context.dayOfWeek, props.context.slotKey),
-      configRepo.get<{ [k: string]: unknown }>('rules'),
-    ])
-    rows.value = weekRows
-    nameById.value = new Map(assistants.map((a) => [a.id!, a.name]))
-    candidates.value = cands
-    baseRevision = await getDataRevision()
-    const rules = normalizeRules(rulesRaw as never)
-    moveOptions.value = buildSlots(rules).map((s) => ({
-      dayOfWeek: s.dayOfWeek,
-      slotKey: s.key,
-      label: s.label,
-    }))
-  } finally {
-    loading.value = false
+const rows = computed(() => input.value?.rows ?? [])
+const gridDays = computed(() => input.value ? collectGridDays(input.value.rules, rows.value) : [])
+const gridKeys = computed(() => input.value ? collectGridKeys(input.value.rules, rows.value) : [])
+const names = computed(() => new Map(input.value?.assistants.map(a => [a.id!, a.name]) ?? []))
+const name = (id: number) => names.value.get(id) ?? '#' + id
+const cells = computed(() => {
+  const result = new Map<string, DutySchedule[]>()
+  for (const row of rows.value) {
+    const key = row.dayOfWeek + '|' + row.timeSlot
+    const list = result.get(key) ?? []
+    list.push(row)
+    result.set(key, list)
   }
+  return result
+})
+const rowsAt = (day: number, slot: string) => cells.value.get(day + '|' + slot) ?? []
+const selectedRow = computed(() => rows.value.find(r => r.id === selectedRowId.value))
+const title = computed(() => '第 ' + props.weekNo + ' 周值班表（手动调整）')
+const busy = computed(() => loading.value || operating.value)
+const isTarget = (day: number, slot: string) => target.value?.dayOfWeek === day && target.value.timeSlot === slot
+const canTarget = (day: number, slot: string) =>
+  Number.isInteger(day) && day >= 1 && day <= 7 && /^c\d+$/.test(slot) && sectionOrdinal(slot.slice(1)) !== null
+function positionLabel(position: Position) {
+  const label = gridKeys.value.find(g => g.key === position.timeSlot)?.label ?? position.timeSlot
+  return (DAY_LABELS[position.dayOfWeek] ?? '星期' + position.dayOfWeek) + ' ' + label
 }
 
-watch(
-  () => [props.context, visible.value],
-  () => {
-    if (visible.value && props.context) {
-      selectedAssistant.value = undefined
-      exceptionReason.value = ''
-      moveRowId.value = null
-      void reload()
-    }
-  },
-)
-
-/** 统一错误处理：拒绝给明细；版本冲突提示刷新；成功后刷新本格与基准版本 */
-async function run(op: () => Promise<unknown>, successMsg?: string) {
-  try {
-    await op()
-    if (successMsg) ElMessage.success(successMsg)
-    await reload()
-    emit('changed')
-  } catch (err) {
-    if (err instanceof StaleDataError) {
-      ElMessage.error('数据已被其他窗口修改，本窗口已刷新到最新状态，请核对后重试')
-      await reload()
-      emit('changed')
-      return
-    }
-    if (err instanceof ManualAdjustRejected) {
-      ElMessage.error(err.message)
-      return
-    }
-    ElMessage.error(err instanceof Error ? err.message : '操作失败')
+const placement = computed<ManualPlacement | null>(() => {
+  if (!target.value) return null
+  if (mode.value === 'move' && selectedRow.value?.id !== undefined) {
+    return { kind: 'move', rowId: selectedRow.value.id, to: { ...target.value } }
   }
+  if (mode.value === 'add' && selectedAssistant.value !== undefined) {
+    return { kind: 'add', assistantId: selectedAssistant.value, to: { ...target.value },
+      continuityExceptionReason: exceptionReason.value.trim() || undefined }
+  }
+  return null
+})
+const targetIssue = computed(() => {
+  const to = target.value
+  if (!to) return '请在周表中选择目标班次'
+  const person = mode.value === 'move' ? selectedRow.value?.assistantId : selectedAssistant.value
+  if (person === undefined) return mode.value === 'move' ? '请先点选一位值班人' : '请选择要添加的助理'
+  const source = selectedRow.value
+  if (mode.value === 'move' && source?.dayOfWeek === to.dayOfWeek && source.timeSlot === to.timeSlot) {
+    return '目标与原班次相同，请选择其他班次'
+  }
+  if (rowsAt(to.dayOfWeek, to.timeSlot).some(r => r.assistantId === person)) return '该助理已在目标班次，无需重复安排'
+  return ''
+})
+const previewWarnings = computed(() => input.value && placement.value && !targetIssue.value
+  ? previewManualPlacement(input.value, placement.value) : { conflicts: [], notices: [] })
+const targetPeople = computed(() => target.value ? rowsAt(target.value.dayOfWeek, target.value.timeSlot) : [])
+const assistantAlreadyInTarget = (id: number) => targetPeople.value.some(r => r.assistantId === id)
+
+function selectRow(row: DutySchedule) {
+  if (busy.value || row.id === undefined) return
+  mode.value = 'move'
+  selectedRowId.value = row.id
+  target.value = null
 }
-
-async function doAdd() {
-  if (!props.context || !selectedAssistant.value) {
-    ElMessage.warning('请先选择要添加的助理')
-    return
-  }
-  const reason = exceptionReason.value.trim() || undefined
-  await run(
-    () =>
-      addManualAssignment(
-        {
-          weekNo: props.weekNo!,
-          dayOfWeek: props.context!.dayOfWeek,
-          timeSlot: props.context!.slotKey,
-          assistantId: selectedAssistant.value!,
-          continuityExceptionReason: reason,
-        },
-        baseRevision,
-      ),
-    `已添加「${name(selectedAssistant.value)}」`,
-  )
+function chooseTarget(day: number, slot: string) {
+  if (busy.value || !canTarget(day, slot)) return
+  target.value = { dayOfWeek: day, timeSlot: slot }
+}
+function switchMode() {
+  target.value = mode.value === 'add' && props.context
+    ? { dayOfWeek: props.context.dayOfWeek, timeSlot: props.context.slotKey } : null
   selectedAssistant.value = undefined
   exceptionReason.value = ''
 }
 
-async function doRemove(id: number) {
-  await run(() => removeAssignment(id, baseRevision), '已移除')
-}
-
-async function doToggleLock(row: DutySchedule) {
-  await run(() => setLocked(row.id!, !(row.locked ?? false), baseRevision), row.locked ? '已解锁' : '已锁定')
-}
-
-async function doMove() {
-  if (!moveRowId.value || !props.context) return
-  // 服务端对"移到原位置"是静默无操作——这里前置拦截，避免显示误导性的"已移动"
-  if (moveDay.value === props.context.dayOfWeek && moveSlot.value === props.context.slotKey) {
-    ElMessage.warning('目标位置与当前位置相同')
-    return
+async function reload(initial = false): Promise<boolean> {
+  if (!visible.value || !props.context) return false
+  const sequence = ++loadSequence
+  const week = props.weekNo
+  const context = props.context
+  loading.value = true
+  loadError.value = ''
+  try {
+    const snapshot = await readManualAdjustContext(week, context.dayOfWeek, context.slotKey)
+    if (sequence !== loadSequence || !visible.value) return false
+    input.value = snapshot
+    if (initial) {
+      const originRows = snapshot.rows.filter(r => r.dayOfWeek === context.dayOfWeek && r.timeSlot === context.slotKey)
+      selectedRowId.value = originRows.length === 1 ? originRows[0].id ?? null : null
+      mode.value = originRows.length ? 'move' : 'add'
+      target.value = originRows.length ? null : { dayOfWeek: context.dayOfWeek, timeSlot: context.slotKey }
+    } else if (!snapshot.rows.some(r => r.id === selectedRowId.value)) {
+      selectedRowId.value = null
+    }
+    return true
+  } catch (error) {
+    if (sequence !== loadSequence) return false
+    input.value = null
+    target.value = null
+    loadError.value = error instanceof Error ? error.message : '读取值班表失败'
+    return false
+  } finally {
+    if (sequence === loadSequence) loading.value = false
   }
-  await run(
-    () => moveAssignment(moveRowId.value!, { dayOfWeek: moveDay.value, timeSlot: moveSlot.value }, baseRevision),
-    '已移动',
-  )
-  moveRowId.value = null
 }
+watch(() => [visible.value, props.weekNo, props.context], () => {
+  ++loadSequence
+  input.value = null
+  target.value = null
+  selectedRowId.value = null
+  selectedAssistant.value = undefined
+  exceptionReason.value = ''
+  if (visible.value && props.context) void reload(true)
+  else loading.value = false
+}, { immediate: true })
+onUnmounted(() => { ++loadSequence })
 
-async function doException(row: DutySchedule, clear = false) {
-  if (clear) {
-    await run(() => setContinuityException(row.id!, null, baseRevision), '已清除例外')
-    return
+async function run(op: () => Promise<ManualOpResult>, success: string): Promise<boolean> {
+  if (busy.value || !input.value) return false
+  operating.value = true
+  try {
+    const result = await op()
+    target.value = null
+    emit('changed')
+    if (result.warnings?.length) ElMessage.warning(success + '；冲突提示：' + result.warnings.map(v => v.message).join('；'))
+    else ElMessage.success(success)
+    // 保存已成功；刷新失败单独显示，不将它误报为保存失败。
+    await reload()
+    return true
+  } catch (error) {
+    if (error instanceof StaleDataError) {
+      target.value = null
+      selectedRowId.value = null
+      ElMessage.error('数据已被其他窗口修改，已刷新周表，请重新选择人员和目标班次')
+      await reload()
+      emit('changed')
+    } else {
+      ElMessage.error(error instanceof Error ? error.message : '调整失败')
+    }
+    return false
+  } finally {
+    operating.value = false
   }
-  const reason = window.prompt(
-    `为「${name(row.assistantId)}」在此处的手动短段填写例外原因（仅豁免连续节数要求，需可追溯）：`,
-    row.continuityExceptionReason ?? '',
-  )
-  if (reason === null) return
-  await run(() => setContinuityException(row.id!, reason, baseRevision), '已登记例外')
 }
-
-const moveDayOptions = computed(() => {
-  const days = [...new Set(moveOptions.value.map((o) => o.dayOfWeek))].sort((a, b) => a - b)
-  return days.map((d) => ({ value: d, label: GRID_DAY_LABELS_SENTENCE[d] ?? `星期${d}` }))
-})
-const moveSlotOptions = computed(() =>
-  moveOptions.value.filter((o) => o.dayOfWeek === moveDay.value),
-)
+async function confirmAdjustment() {
+  if (!input.value || !placement.value || targetIssue.value || busy.value) return
+  const change = placement.value
+  const revision = input.value.revision
+  const week = input.value.weekNo
+  const person = change.kind === 'move' ? name(selectedRow.value!.assistantId) : name(change.assistantId)
+  const label = positionLabel(change.to)
+  const saved = await run(() => change.kind === 'move'
+    ? moveAssignment(change.rowId, change.to, revision)
+    : addManualAssignment({ weekNo: week, ...change.to, assistantId: change.assistantId,
+      continuityExceptionReason: change.continuityExceptionReason }, revision),
+  (change.kind === 'move' ? '已移动「' : '已添加「') + person + '」至 ' + label)
+  if (saved) {
+    selectedAssistant.value = undefined
+    exceptionReason.value = ''
+  }
+}
+async function removeSelected() {
+  const row = selectedRow.value
+  if (!row || !input.value) return
+  const revision = input.value.revision
+  await run(() => removeAssignment(row.id!, revision), '已移除「' + name(row.assistantId) + '」')
+}
+async function toggleSelectedLock() {
+  const row = selectedRow.value
+  if (!row || !input.value) return
+  const revision = input.value.revision
+  await run(() => setLocked(row.id!, !row.locked, revision), row.locked ? '已解锁' : '已锁定')
+}
+async function editException(clear = false) {
+  const row = selectedRow.value
+  if (!row || !input.value) return
+  const revision = input.value.revision
+  const reason = clear ? null : window.prompt('短段例外说明（仅影响连续性评价，可选）：', row.continuityExceptionReason ?? '')
+  if (!clear && reason === null) return
+  await run(() => setContinuityException(row.id!, reason, revision), clear ? '已清除例外' : '已登记例外')
+}
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="title" width="560px">
-    <div v-loading="loading">
-      <!-- 当前值班 -->
-      <h4 class="section">当前值班（{{ currentRows.length }} 人）</h4>
-      <el-empty
-        v-if="currentRows.length === 0"
-        description="本时段暂无安排"
-        :image-size="48"
-      />
-      <div v-for="item in currentRows" :key="item.row.id" class="person-row">
-        <span class="person-name">{{ item.name }}</span>
-        <el-tag size="small" :type="item.row.source === 'manual' ? 'warning' : 'info'">
-          {{ item.row.source === 'manual' ? '手动' : '自动' }}
-        </el-tag>
-        <el-tag v-if="item.row.locked" size="small" type="success">已锁定</el-tag>
-        <el-tooltip
-          v-if="item.row.continuityExceptionReason"
-          :content="`短段例外：${item.row.continuityExceptionReason}`"
-        >
-          <el-tag size="small" type="danger">短段例外</el-tag>
-        </el-tooltip>
-        <span class="actions">
-          <el-button link type="primary" size="small" @click="doToggleLock(item.row)">
-            {{ item.row.locked ? '解锁' : '锁定' }}
-          </el-button>
-          <el-button
-            link
-            type="primary"
-            size="small"
-            @click="moveRowId = item.row.id!; moveDay = context!.dayOfWeek; moveSlot = context!.slotKey"
-            >移动</el-button
-          >
-          <el-button
-            v-if="item.row.source === 'manual' && !item.row.continuityExceptionReason"
-            link
-            type="warning"
-            size="small"
-            @click="doException(item.row)"
-            >登记短段例外</el-button
-          >
-          <el-button
-            v-else-if="item.row.continuityExceptionReason"
-            link
-            type="info"
-            size="small"
-            @click="doException(item.row, true)"
-            >清除例外</el-button
-          >
-          <el-button link type="danger" size="small" @click="doRemove(item.row.id!)"
-            >移除</el-button
-          >
-        </span>
+  <el-dialog v-model="visible" :title="title" width="min(1280px, 96vw)" top="3vh"
+    :close-on-click-modal="false" :close-on-press-escape="!operating" :show-close="!operating" class="manual-week-dialog">
+    <div v-if="loadError" class="load-error" role="alert">
+      <p>{{ loadError }}</p>
+      <el-button :loading="loading" @click="reload(true)">重新加载值班表</el-button>
+    </div>
+    <div v-else v-loading="busy">
+      <p class="guide">点选值班人，再点击目标班次，确认后即可调整。原班次只有一人时已自动选中。</p>
+      <div class="editor-layout">
+        <section class="week-pane" aria-label="当前周值班表">
+          <div class="table-heading">
+            <strong>当前值班表</strong>
+            <span class="legend"><i class="source-dot" />已选人员 <i class="target-dot" />目标班次</span>
+          </div>
+          <div class="week-table-scroll">
+            <table class="week-table">
+              <caption class="sr-only">第 {{ weekNo }} 周完整值班表，点击人员选择移动对象，点击班次选择目标</caption>
+              <thead><tr><th scope="col">班次</th><th v-for="day in gridDays" :key="day" scope="col">{{ DAY_LABELS[day] }}</th></tr></thead>
+              <tbody>
+                <tr v-for="shift in gridKeys" :key="shift.key">
+                  <th scope="row">{{ shift.label }}</th>
+                  <td v-for="day in gridDays" :key="day" :class="{ 'target-cell': isTarget(day, shift.key) }">
+                    <div class="shift-cell">
+                      <button v-for="row in rowsAt(day, shift.key)" :key="row.id" type="button"
+                        class="person-chip" :class="{ 'selected-person': mode === 'move' && row.id === selectedRowId }"
+                        :disabled="busy || row.id === undefined"
+                        :aria-pressed="mode === 'move' && row.id === selectedRowId"
+                        :aria-label="'选择值班人：' + name(row.assistantId) + '，' + positionLabel(row)"
+                        @click="selectRow(row)">
+                        {{ name(row.assistantId) }}<span v-if="row.locked" class="lock-mark">锁</span>
+                      </button>
+                      <button type="button" class="shift-target" :class="{ chosen: isTarget(day, shift.key) }"
+                        :aria-label="'选择目标班次：' + DAY_LABELS[day] + ' ' + shift.label"
+                        :aria-pressed="isTarget(day, shift.key)" :disabled="busy || !canTarget(day, shift.key)"
+                        @click="chooseTarget(day, shift.key)">
+                        {{ isTarget(day, shift.key) ? '已选目标' : rowsAt(day, shift.key).length ? '选为目标' : '空班次 · 选择' }}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
 
-        <!-- 移动子表单 -->
-        <div v-if="moveRowId === item.row.id" class="move-form">
-          <el-select v-model="moveDay" size="small" style="width: 100px">
-            <el-option v-for="d in moveDayOptions" :key="d.value" :value="d.value" :label="d.label" />
-          </el-select>
-          <el-select v-model="moveSlot" size="small" style="width: 170px">
-            <el-option v-for="s in moveSlotOptions" :key="s.slotKey" :value="s.slotKey" :label="s.label" />
-          </el-select>
-          <el-button type="primary" size="small" @click="doMove">移到此处</el-button>
-          <el-button size="small" @click="moveRowId = null">取消</el-button>
-        </div>
+        <aside class="selection-pane" aria-label="调整内容">
+          <el-radio-group v-model="mode" :disabled="busy" class="mode-switch" @change="switchMode">
+            <el-radio-button value="move">移动值班</el-radio-button>
+            <el-radio-button value="add">添加值班</el-radio-button>
+          </el-radio-group>
+          <template v-if="mode === 'move'">
+            <p class="field-label">当前选择</p>
+            <div v-if="selectedRow" class="selection-summary">
+              <strong>{{ name(selectedRow.assistantId) }}</strong>
+              <p>{{ positionLabel(selectedRow) }}</p>
+              <el-tag size="small" :type="selectedRow.source === 'manual' ? 'warning' : 'info'">{{ selectedRow.source === 'manual' ? '手动' : '自动' }}</el-tag>
+              <el-tag v-if="selectedRow.locked" size="small" type="success">已锁定</el-tag>
+            </div>
+            <p v-else class="hint">点击周表中的一位值班人。多人同班时，每次只移动选中的一人。</p>
+          </template>
+          <template v-else>
+            <p class="field-label">添加人员</p>
+            <el-select v-model="selectedAssistant" placeholder="选择要添加的助理" filterable :disabled="busy" class="assistant-picker" aria-label="添加人员">
+              <el-option v-for="assistant in input?.assistants ?? []" :key="assistant.id" :value="assistant.id!"
+                :disabled="assistantAlreadyInTarget(assistant.id!)"
+                :label="assistant.name + (assistantAlreadyInTarget(assistant.id!) ? '（已在目标班次）' : '')" />
+            </el-select>
+            <el-input v-model="exceptionReason" :disabled="busy" placeholder="短段例外说明（可选）" class="exception-input" />
+          </template>
+          <p class="field-label">目标班次</p>
+          <div v-if="target" class="selection-summary target-summary">
+            <strong>{{ positionLabel(target) }}</strong>
+            <p>当前 {{ targetPeople.length }} 人<span v-if="targetPeople.length">：{{ targetPeople.map(r => name(r.assistantId)).join('、') }}</span></p>
+          </div>
+          <p v-else class="hint">在左侧周表点击要调整到的班次。</p>
+          <p v-if="targetIssue" class="hint" role="status">{{ targetIssue }}</p>
+          <div v-if="previewWarnings.conflicts.length || previewWarnings.notices.length" class="conflict-preview" role="status">
+            <strong>调整后冲突提示（仍可确认）</strong>
+            <ul>
+              <li v-for="(warning, index) in previewWarnings.conflicts" :key="'conflict-' + index">{{ warning.message }}</li>
+              <li v-for="(notice, index) in previewWarnings.notices" :key="'notice-' + index">{{ notice }}</li>
+            </ul>
+          </div>
+          <p class="policy">冲突仅作提示，可直接确认；重复安排和陈旧数据仍会拦截。</p>
+          <el-collapse v-if="mode === 'move' && selectedRow" class="extra-actions">
+            <el-collapse-item title="所选人员的其他操作" name="person">
+              <p v-if="selectedRow.continuityExceptionReason" class="hint">短段说明：{{ selectedRow.continuityExceptionReason }}</p>
+              <div class="action-buttons">
+                <el-button size="small" :disabled="busy" @click="toggleSelectedLock">{{ selectedRow.locked ? '解锁' : '锁定' }}</el-button>
+                <el-button v-if="selectedRow.source === 'manual'" size="small" :disabled="busy" @click="editException()">登记短段例外</el-button>
+                <el-button v-if="selectedRow.continuityExceptionReason" size="small" :disabled="busy" @click="editException(true)">清除例外</el-button>
+                <el-button size="small" type="danger" plain :disabled="busy" @click="removeSelected">移除所选值班</el-button>
+              </div>
+            </el-collapse-item>
+          </el-collapse>
+        </aside>
       </div>
-
-      <el-divider />
-
-      <!-- 添加候选 -->
-      <h4 class="section">添加值班（候选与不可排原因）</h4>
-      <el-select
-        v-model="selectedAssistant"
-        placeholder="选择助理"
-        style="width: 200px"
-      >
-        <el-option
-          v-for="c in eligibleCandidates"
-          :key="c.assistantId"
-          :value="c.assistantId"
-          :label="c.name"
-        />
-      </el-select>
-      <el-input
-        v-model="exceptionReason"
-        placeholder="短段例外原因（添加短于最少连续节数的手动安排时必填）"
-        style="width: 320px; margin-left: 8px"
-      />
-      <el-button
-        type="primary"
-        style="margin-left: 8px"
-        :disabled="!selectedAssistant"
-        @click="doAdd"
-        >添加</el-button
-      >
-      <div v-if="blockedCandidates.length" class="blocked-list">
-        <div v-for="c in blockedCandidates" :key="c.assistantId" class="blocked-item">
-          {{ c.name }}：{{ c.reason }}
-        </div>
-      </div>
-      <div v-else-if="eligibleCandidates.length === 0 && candidates.length > 0" class="blocked-list">
-        当前没有可添加的候选（见上方原因或全员已在此时段）。
-      </div>
+      <el-collapse v-if="input?.warnings.length" class="existing-conflicts">
+        <el-collapse-item :title="'当前周已有 ' + input.warnings.length + ' 项冲突提示'" name="warnings">
+          <ul><li v-for="(warning, index) in input.warnings" :key="index">{{ warning.message }}</li></ul>
+        </el-collapse-item>
+      </el-collapse>
     </div>
     <template #footer>
-      <el-button type="primary" @click="visible = false">完成</el-button>
+      <div class="confirm-footer">
+        <span class="confirm-text" aria-live="polite">
+          <template v-if="placement && !targetIssue">
+            {{ mode === 'move' ? '移动' : '添加' }}「{{ mode === 'move' && selectedRow ? name(selectedRow.assistantId) : name(selectedAssistant!) }}」
+            至 {{ positionLabel(placement.to) }}
+          </template>
+          <template v-else>仅点选不会修改值班表，确认后保存。</template>
+        </span>
+        <div class="footer-buttons">
+          <el-button :disabled="operating" @click="visible = false">关闭</el-button>
+          <el-button type="primary" :loading="operating" :disabled="busy || !input || !placement || !!targetIssue" @click="confirmAdjustment">确认调整</el-button>
+        </div>
+      </div>
     </template>
   </el-dialog>
 </template>
 
 <style scoped>
-.section {
-  margin: 4px 0 8px;
-}
-.person-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 0;
-  flex-wrap: wrap;
-}
-.person-name {
-  min-width: 64px;
-}
-.actions {
-  margin-left: auto;
-  display: flex;
-  gap: 2px;
-}
-.move-form {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 0 4px 70px;
-}
-.blocked-list {
-  margin-top: 10px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  line-height: 1.8;
-}
-.blocked-item {
-  border-left: 2px solid var(--el-border-color);
-  padding-left: 8px;
+:global(.manual-week-dialog .el-dialog__body) { max-height: calc(92vh - 155px); overflow-y: auto; }
+.guide { margin: 0 0 16px; color: var(--el-text-color-regular); line-height: 1.7; }
+.editor-layout { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 20px; align-items: start; }
+.week-pane { min-width: 0; }
+.table-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.legend { display: flex; align-items: center; gap: 6px; color: var(--el-text-color-secondary); font-size: 12px; }
+.source-dot, .target-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--el-color-primary); display: inline-block; }
+.target-dot { margin-left: 8px; background: var(--el-color-success); }
+.week-table-scroll { overflow: auto; max-height: 57vh; border: 1px solid var(--el-border-color-light); border-radius: 8px; }
+.week-table { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 690px; font-size: 12px; }
+.week-table th, .week-table td { border-right: 1px solid var(--el-border-color-lighter); border-bottom: 1px solid var(--el-border-color-lighter); text-align: left; vertical-align: top; padding: 8px; }
+.week-table th { font-weight: 600; color: var(--el-text-color-regular); background: var(--el-fill-color-light); }
+.week-table thead th { position: sticky; top: 0; z-index: 2; padding: 12px 8px; text-align: center; }
+.week-table tbody th { position: sticky; left: 0; z-index: 1; min-width: 125px; width: 145px; }
+.week-table thead th:first-child { left: 0; z-index: 3; }
+.week-table td { min-width: 95px; }
+.week-table td.target-cell { background: var(--el-color-success-light-9); box-shadow: inset 0 0 0 2px var(--el-color-success); }
+.shift-cell { display: flex; flex-direction: column; gap: 5px; min-height: 51px; }
+.person-chip, .shift-target { font: inherit; border: 1px solid transparent; border-radius: 4px; cursor: pointer; text-align: left; line-height: 1.5; }
+.person-chip { padding: 4px 6px; color: var(--el-text-color-primary); background: var(--el-fill-color); }
+.person-chip:hover:not(:disabled) { border-color: var(--el-color-primary); }
+.person-chip.selected-person { background: var(--el-color-primary); color: white; }
+.lock-mark { font-size: 10px; opacity: .75; float: right; margin-left: 4px; }
+.shift-target { margin-top: auto; padding: 3px 4px; color: var(--el-text-color-secondary); background: transparent; text-align: center; }
+.shift-target:hover:not(:disabled), .shift-target.chosen { color: var(--el-color-success-dark-2); background: var(--el-color-success-light-8); }
+.person-chip:focus-visible, .shift-target:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
+.person-chip:disabled, .shift-target:disabled { cursor: default; opacity: .55; }
+.selection-pane { padding-left: 18px; padding-right: 4px; border-left: 1px solid var(--el-border-color-light); min-width: 0; max-height: 57vh; overflow-y: auto; }
+.mode-switch { margin-bottom: 4px; }
+.field-label { font-size: 12px; font-weight: 600; color: var(--el-text-color-secondary); margin: 18px 0 8px; }
+.selection-summary { padding: 12px; background: var(--el-color-primary-light-9); border-left: 3px solid var(--el-color-primary); border-radius: 4px; overflow-wrap: anywhere; }
+.selection-summary strong { font-size: 14px; line-height: 1.6; }
+.selection-summary p { font-size: 12px; line-height: 1.6; margin: 4px 0 8px; color: var(--el-text-color-regular); }
+.selection-summary .el-tag + .el-tag { margin-left: 6px; }
+.target-summary { background: var(--el-color-success-light-9); border-left-color: var(--el-color-success); }
+.hint, .policy { line-height: 1.65; font-size: 12px; color: var(--el-text-color-secondary); margin: 8px 0; }
+.policy { margin-top: 16px; }
+.conflict-preview { margin-top: 14px; padding: 12px; background: var(--el-color-warning-light-9); color: var(--el-color-warning-dark-2); border-radius: 6px; font-size: 12px; line-height: 1.65; max-height: 180px; overflow: auto; }
+.conflict-preview ul, .existing-conflicts ul { padding-left: 18px; margin: 8px 0 0; }
+.assistant-picker { width: 100%; }
+.exception-input { margin-top: 10px; }
+.action-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.action-buttons .el-button { margin-left: 0; }
+.extra-actions { margin-top: 16px; }
+.existing-conflicts { margin-top: 16px; font-size: 12px; line-height: 1.65; }
+.confirm-footer { display: flex; justify-content: space-between; align-items: center; gap: 16px; text-align: left; }
+.confirm-text { font-size: 12px; color: var(--el-text-color-regular); overflow-wrap: anywhere; line-height: 1.6; }
+.footer-buttons { display: flex; flex-shrink: 0; gap: 8px; }
+.footer-buttons .el-button { margin-left: 0; }
+.load-error { padding: 24px; text-align: center; color: var(--el-color-danger); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 1000px) {
+  .editor-layout { grid-template-columns: minmax(0, 1fr); }
+  .selection-pane { padding-left: 0; border-left: 0; border-top: 1px solid var(--el-border-color-light); padding-top: 12px; max-height: none; overflow: visible; }
+  .week-table-scroll { max-height: 42vh; }
+  .confirm-footer { align-items: flex-start; flex-wrap: wrap; gap: 10px; }
+  .footer-buttons { margin-left: auto; }
 }
 </style>

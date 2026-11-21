@@ -9,7 +9,8 @@
  * 判定分两级：
  * - **硬违规（violation）**：课程冲突、重复安排、时段超上限、个人超上限、
  *   非法时段/人员、自动安排的连续段破坏、锁定被破坏或锁定本身非法。
- *   存在任何硬违规 ⇒ legal=false，方案不得写入/发布。
+ *   存在任何硬违规 ⇒ legal=false；自动生成和快照恢复据此拒绝，
+ *   手动调整将新增业务违规作为警告返回，完整性错误仍拒绝。
  * - **软缺口（gap）**：资源不足导致的时段缺员、个人低于下限、未知节次待核对。
  *   缺口如实报告，绝不靠制造硬违规来填满。
  *
@@ -22,6 +23,8 @@ import type {
   CourseInput,
   SchedulingRules,
   Slot,
+  KeepEntry,
+  WeeklySchedule,
 } from './types'
 import { buildSlots } from './types'
 import { sectionOrdinal, sectionOrdinalRange } from '../utils/sectionOrder'
@@ -35,12 +38,27 @@ export interface LockEntry {
   assistantId: number
 }
 
+/** 只保护生成器实际接受的保留项；被拒绝的旧安排仍通过 rejectedKeeps 给出原因。 */
+export function acceptedKeepLocks(keep: KeepEntry[] | undefined, week: WeeklySchedule): LockEntry[] {
+  const key = (a: { dayOfWeek: number; slotKey: string; assistantId: number }) => `${a.dayOfWeek}|${a.slotKey}|${a.assistantId}`
+  const requested = new Set((keep ?? []).filter((k) => k.weekNo === undefined || k.weekNo === week.weekNo).map(key))
+  return week.assignments.filter((a) => requested.has(key(a))).map((a) => ({
+    weekNo: week.weekNo, dayOfWeek: a.dayOfWeek, slotKey: a.slotKey, assistantId: a.assistantId,
+  }))
+}
+
 /** 连续性例外：手动短段 + 原因（只豁免连续性，不豁免课程/人数/个人上限） */
 export interface ContinuityException {
   dayOfWeek: number
   slotKey: string
   assistantId: number
   reason: string
+}
+
+/** 保留输入中的例外按周传递；是否允许豁免仍由评价器检查手动来源。 */
+export function keepContinuityExceptions(keep: KeepEntry[] | undefined, weekNo: number): ContinuityException[] {
+  return (keep ?? []).filter((k) => (k.weekNo === undefined || k.weekNo === weekNo) && k.continuityExceptionReason?.trim())
+    .map((k) => ({ dayOfWeek: k.dayOfWeek, slotKey: k.slotKey, assistantId: k.assistantId, reason: k.continuityExceptionReason!.trim() }))
 }
 
 export interface EvaluateInput {

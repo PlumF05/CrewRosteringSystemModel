@@ -13,9 +13,7 @@ import {
   snapshotDiff,
   type SnapshotWeekDiff,
 } from '../db/snapshotService'
-import { buildSnapshotExportBuffer } from '../db/snapshotService'
 import { getDataRevision } from '../db/dataRevision'
-import { getActiveExportTemplate } from '../templates/templateService'
 import { isTauri, saveXlsx } from '../utils/fileAccess'
 import type { ScheduleSnapshot } from '../db/schema'
 
@@ -33,7 +31,11 @@ const snapRestoring = ref(false)
 const snapProblems = ref<string[]>([])
 
 async function loadSnapshots() {
-  snapshots.value = await listSnapshots()
+  try {
+    snapshots.value = await listSnapshots()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '读取快照失败')
+  }
 }
 onMounted(loadSnapshots)
 
@@ -45,14 +47,20 @@ async function createSnap() {
     snapCreateVisible.value = false
     snapName.value = ''
     await loadSnapshots()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '创建快照失败')
   } finally {
     snapSaving.value = false
   }
 }
 
 async function doSnapCompare(row: ScheduleSnapshot) {
-  snapCompareData.value = await snapshotDiff(row.id!)
-  snapCompareVisible.value = true
+  try {
+    snapCompareData.value = await snapshotDiff(row.id!)
+    snapCompareVisible.value = true
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '快照对比失败')
+  }
 }
 
 function askSnapRestore(row: ScheduleSnapshot) {
@@ -74,32 +82,42 @@ async function doSnapRestore() {
     snapRestoreVisible.value = false
     await loadSnapshots()
     emit('restored')
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '恢复快照失败')
   } finally {
     snapRestoring.value = false
   }
 }
 
 async function doSnapDelete(row: ScheduleSnapshot) {
-  await deleteSnapshot(row.id!)
-  await loadSnapshots()
+  try {
+    await deleteSnapshot(row.id!)
+    await loadSnapshots()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '删除快照失败')
+  }
 }
 
 async function doSnapExport(row: ScheduleSnapshot) {
-  const activeExport = await getActiveExportTemplate()
-  const safe = row.label.replace(/[\\/:*?"<>|]/g, '_').slice(0, 30)
-  const fileName = `快照-${safe}.xlsx`
-  const buffer = buildSnapshotExportBuffer(row, activeExport.style)
-  const saved = await saveXlsx(fileName, buffer)
-  if (saved || isTauri) return
-  const blob = new Blob([buffer.buffer as ArrayBuffer], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = fileName
-  a.click()
-  URL.revokeObjectURL(url)
+  try {
+    const { buildSnapshotExportBuffer } = await import('../utils/snapshotExport')
+    const safe = row.label.replace(/[\\/:*?"<>|]/g, '_').slice(0, 30)
+    const fileName = `快照-${safe}.xlsx`
+    const buffer = buildSnapshotExportBuffer(row)
+    const saved = await saveXlsx(fileName, buffer)
+    if (saved || isTauri) return
+    const blob = new Blob([buffer.buffer as ArrayBuffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = fileName
+    a.click()
+    URL.revokeObjectURL(url)
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '导出快照失败')
+  }
 }
 </script>
 

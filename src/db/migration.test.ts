@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
 import { db } from './database'
+import type { DutySchedule } from './schema'
 
 /**
  * 数据库版本迁移测试（2026-09-13 新增）。
@@ -32,7 +33,7 @@ const OLD_STORES = {
   schedule_snapshot: '++id, createdAt, label',
 }
 
-const row = (assistantId: number, timeSlot: string) => ({
+const row = (assistantId: number, timeSlot: string): DutySchedule => ({
   weekNo: 1,
   dayOfWeek: 1,
   timeSlot,

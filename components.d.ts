@@ -57,6 +57,7 @@ declare module 'vue' {
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     ScheduleSnapshotsCard: typeof import('./src/components/ScheduleSnapshotsCard.vue')['default']
+    WeeklyTimetable: typeof import('./src/components/WeeklyTimetable.vue')['default']
   }
   export interface GlobalDirectives {
     vLoading: typeof import('element-plus/es')['ElLoadingDirective']

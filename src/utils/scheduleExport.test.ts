@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { inflateRawSync } from 'node:zlib'
+import { existsSync, mkdtempSync, readFileSync, rmdirSync, unlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import * as XLSX from 'xlsx-js-style'
 import {
   buildScheduleWorkbook,
@@ -10,6 +13,7 @@ import {
   scheduleFileName,
 } from './scheduleExport'
 import { DEFAULT_RULES, type SchedulingRules } from '../algorithms/types'
+import { buildSnapshotExportBuffer } from './snapshotExport'
 
 /**
  * 导出功能测试：构建工作簿后**读回**断言（与真实 Excel 读文件同一条 SheetJS 路径），
@@ -198,7 +202,7 @@ describe('buildScheduleWorkbook（导出并读回校验）', () => {
   it('标题行有合并单元格（横跨全部列）', () => {
     const ws = workbook().Sheets['排班表']
     expect(ws['!merges']).toHaveLength(2)
-    expect(ws['!merges'][0].e.c).toBe(2) // 3 列（时段+2 天）
+    expect(ws['!merges']?.[0]?.e.c).toBe(2) // 3 列（时段+2 天）
   })
 
   it('值班明细 Sheet：节次带上课时间、逐条含电话（仅此一项个人信息）', () => {
@@ -230,8 +234,18 @@ describe('buildScheduleWorkbook（导出并读回校验）', () => {
     expect(scheduleFileName(3, new Date(2026, 8, 11))).toBe('排班表-第3周-20260911.xlsx')
   })
 
-  it('exportScheduleFile 不抛错（真实写出路径）', () => {
-    expect(() => exportScheduleFile(input, 'test-export.xlsx')).not.toThrow()
+  it('exportScheduleFile 实际写出可读工作簿，临时产物不留在项目中', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'crsm-export-test-'))
+    const file = join(directory, 'test-export.xlsx')
+    try {
+      exportScheduleFile(input, file)
+      const saved = XLSX.read(readFileSync(file), { type: 'buffer' })
+      expect(saved.SheetNames).toEqual(['排班表', '值班明细'])
+      expect(allCellTexts(saved)).toContain('张三\n13800000001')
+    } finally {
+      if (existsSync(file)) unlinkSync(file)
+      rmdirSync(directory)
+    }
   })
 
 
@@ -288,32 +302,20 @@ describe('isAssistantFree（导出/校验共用的占用判定）', () => {
   })
 })
 
-describe('导出模板样式（S5/FE-17）', () => {
-  it('自定义模板：标题/表头首列/列宽生效；简洁版式无底色填充', () => {
-    const tpl = {
-      titleTemplate: '值班安排（第 {week} 周）',
-      headerFirst: '节次',
-      firstColumnWidth: 30,
-      dayColumnWidth: 14,
-      compact: false,
-    }
-    const wb = buildScheduleWorkbook({ ...input, weekNo: 1 }, tpl)
+describe('固定导出版式', () => {
+  it('保留学院默认标题、列宽、表头底色和行标题底色', () => {
+    const wb = buildScheduleWorkbook({ ...input, weekNo: 1 })
     const sheet = wb.Sheets[wb.SheetNames[0]]
     const title = sheet[XLSX.utils.encode_cell({ r: 0, c: 0 })].v as string
-    expect(title).toBe('值班安排（第 1 周）')
+    expect(title).toBe('行政办助理排班表（第 1 周）')
     const headerFirst = sheet[XLSX.utils.encode_cell({ r: 2, c: 0 })].v as string
-    expect(headerFirst).toBe('节次')
-    expect(sheet['!cols']![0]).toEqual({ wch: 30 })
-    expect(sheet['!cols']![1]).toEqual({ wch: 14 })
-    // 简洁版式：表头单元格无 fill（黑白打印）
-    const compactWb = buildScheduleWorkbook({ ...input }, { ...tpl, compact: true })
-    const compactSheet = compactWb.Sheets[compactWb.SheetNames[0]]
-    const headerCell = compactSheet[XLSX.utils.encode_cell({ r: 2, c: 0 })]
-    expect(headerCell.s?.fill).toBeUndefined()
-    // 默认版式（无模板）行为不变：标题含"行政办"
-    const defaultWb = buildScheduleWorkbook({ ...input })
-    const defaultTitle = defaultWb.Sheets[defaultWb.SheetNames[0]][XLSX.utils.encode_cell({ r: 0, c: 0 })].v as string
-    expect(defaultTitle).toContain('行政办助理排班表')
+    expect(headerFirst).toBe('时段（节次）')
+    expect(sheet['!cols']).toEqual([{ wch: 24 }, { wch: 18 }, { wch: 18 }])
+    // SheetJS 写出后可能将共享颜色对象归一为含 alpha 的 ARGB，颜色语义保持一致。
+    expect(sheet['A3'].s?.fill?.patternType).toBe('solid')
+    expect(sheet['A3'].s?.fill?.fgColor?.rgb).toMatch(/^(?:FF)?F2F5FA$/)
+    expect(sheet['A4'].s?.fill?.patternType).toBe('solid')
+    expect(sheet['A4'].s?.fill?.fgColor?.rgb).toMatch(/^(?:FF)?FAFAFA$/)
   })
 })
 
@@ -334,6 +336,19 @@ describe('多周工作簿与隐私断言（S5/FE-18）', () => {
     }
     return out
   }
+
+  it('旧格式快照无元数据时仍以固定版式导出，缺失姓名使用编号且不含电话', () => {
+    const createdAt = '2026-11-21T00:00:00.000Z'
+    const wb = readWb(buildSnapshotExportBuffer({
+      label: '旧格式留档', createdAt,
+      data: [{ weekNo: 4, dayOfWeek: 1, timeSlot: 'c1', assistantId: 7,
+        status: 'normal', source: 'auto', createdAt, updatedAt: createdAt }],
+    }))
+    expect(wb.SheetNames).toEqual(['第4周'])
+    expect(wb.Sheets['第4周']['A1'].v).toBe('行政办助理排班表（第 4 周）')
+    expect(allCellTexts(wb).some(cell => cell.text === '#7')).toBe(true)
+    expect(allCellTexts(wb).some(cell => /1[3-9]\d{9}/.test(cell.text))).toBe(false)
+  })
 
   it('多周：每周一个 sheet（第N周/第N周明细），内容按周正确', () => {
     const weeks = [

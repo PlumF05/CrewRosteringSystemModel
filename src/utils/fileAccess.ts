@@ -16,12 +16,21 @@ const XLSX_FILTER = [{ name: 'Excel 工作簿', extensions: ['xlsx'] }]
  * @returns true=已保存；false=用户取消或非 Tauri 环境（调用方走浏览器下载回退）
  */
 export async function saveXlsx(fileName: string, data: Uint8Array): Promise<boolean> {
+  return saveWithFilter(fileName, data, XLSX_FILTER)
+}
+
+/** JSON 备份与 Excel 使用各自的扩展名，避免原生对话框保存成 .xlsx。 */
+export async function saveJson(fileName: string, data: Uint8Array): Promise<boolean> {
+  return saveWithFilter(fileName, data, [{ name: 'JSON 备份', extensions: ['json'] }])
+}
+
+async function saveWithFilter(fileName: string, data: Uint8Array, filters: Array<{ name: string; extensions: string[] }>): Promise<boolean> {
   if (!isTauri) return false
   const { save } = await import('@tauri-apps/plugin-dialog')
   const { writeFile } = await import('@tauri-apps/plugin-fs')
   const path = await save({
     defaultPath: fileName,
-    filters: XLSX_FILTER,
+    filters,
   })
   if (!path) return false
   await writeFile(path, data)

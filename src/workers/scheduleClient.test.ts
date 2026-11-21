@@ -4,7 +4,8 @@
  * 旧 jobId 迟到消息丢弃、Worker 不可用时回退主线程同一实现。
  */
 import { describe, expect, it, vi } from 'vitest'
-import { ScheduleWorkerClient, type MinimalWorker, type WorkerFactory } from './scheduleClient'
+import { ScheduleWorkerClient, type MinimalWorker } from './scheduleClient'
+import type { WorkerOutMessage } from './scheduleWorker'
 import { runScheduleJob, type ScheduleJobInput, type ScheduleJobProgress } from './scheduleJob'
 import { DEFAULT_RULES, type WeeklySchedule } from '../algorithms/types'
 
@@ -21,17 +22,22 @@ const input = (): ScheduleJobInput => ({
 class FakeWorker implements MinimalWorker {
   terminated = false
   received: unknown[] = []
-  private listeners: Array<(e: { data: unknown }) => void> = []
+  private listeners: Array<(e: { data: WorkerOutMessage }) => void> = []
+  onerror: ((e: { message?: string }) => void) | null = null
+  onmessageerror: (() => void) | null = null
   postMessage(msg: unknown): void {
     this.received.push(msg)
   }
   terminate(): void {
     this.terminated = true
   }
-  addEventListener(_type: 'message', cb: (e: { data: unknown }) => void): void {
+  addEventListener(_type: 'message', cb: (e: { data: WorkerOutMessage }) => void): void {
     this.listeners.push(cb)
   }
-  emit(data: unknown): void {
+  crash(message: string): void {
+    this.onerror?.({ message })
+  }
+  emit(data: WorkerOutMessage): void {
     for (const l of this.listeners) l({ data })
   }
 }
@@ -49,6 +55,29 @@ describe('runScheduleJob（Worker 内核，纯函数）', () => {
 })
 
 describe('ScheduleWorkerClient（协议语义）', () => {
+  it('Worker 启动/运行错误立即结束任务并报告错误，不等待 30 秒超时', () => {
+    const fw = new FakeWorker()
+    const client = new ScheduleWorkerClient({ createWorker: () => fw })
+    const onError = vi.fn()
+    client.run(input(), { onError })
+    fw.crash('合成模块加载失败')
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining('合成模块加载失败'))
+    expect(client.isBusy).toBe(false)
+    expect(fw.terminated).toBe(true)
+    client.cancel()
+  })
+
+  it('postMessage 抛出 DataCloneError 时报告错误并释放 Worker', () => {
+    const fw = new FakeWorker()
+    vi.spyOn(fw, 'postMessage').mockImplementation(() => { throw new Error('DataCloneError') })
+    const client = new ScheduleWorkerClient({ createWorker: () => fw })
+    const onError = vi.fn()
+    expect(() => client.run(input(), { onError })).not.toThrow()
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining('DataCloneError'))
+    expect(client.isBusy).toBe(false)
+    client.cancel()
+  })
+
   it('正常流转：run → progress → result，完成后 Worker 被回收', () => {
     const fw = new FakeWorker()
     const client = new ScheduleWorkerClient({ createWorker: () => fw })
@@ -76,6 +105,7 @@ describe('ScheduleWorkerClient（协议语义）', () => {
     client.cancel()
     expect(fw.terminated).toBe(true)
     expect(client.wasCancelled).toBe(true)
+    expect(onCancelled).toHaveBeenCalledExactlyOnceWith('user')
     // 取消后旧 jobId 的迟到结果被丢弃
     const jobId = (fw.received[0] as { jobId: number }).jobId
     fw.emit({ type: 'result', jobId, result: { weeks: [], reports: [], legal: true, elapsedMs: 1 } })

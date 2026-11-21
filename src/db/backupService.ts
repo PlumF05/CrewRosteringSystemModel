@@ -2,23 +2,23 @@
  * 备份与恢复服务（S5 第三片 / F05 / FE-19/20，2026-10-26，计划 §9）。
  *
  * 备份文件（.crsm-backup.json）：
- * - 版本化结构：助理/课程/当前排班/命名快照/规则与模板配置 + 格式元信息与**内容摘要**
+ * - 版本化结构：助理/课程/当前排班/命名快照/排班规则 + 格式元信息与**内容摘要**
  *  （FNV——只用于检错，不承诺加密或来源证明）；
  * - 导出在**跨表只读事务**取得一致快照，事务完成后才序列化与计算摘要；
- * - 完整备份含个人资料（电话/QQ/班级）——文件名与界面均明确标注；
+ * - 完整备份含个人资料（姓名/学号/电话/QQ/班级）——界面明确标注；
  *   不包含原始 xlsx 文件（程序本就不长期保存原文件）。
  *
  * 恢复（受控四步）：
  *   解析与校验（未知版本拒绝/摘要比对/唯一键与引用检查）→ 展示范围与数量（UI）→
- *   当前数据存 recovery_backup 独立表（隔离，不随主数据清空）→
- *   单写事务替换业务数据 + 重置撤销链 + 业务版本前进。
- * 失败：替换事务回滚，原数据保持；恢复副本保留（作为额外保险）。
+ *   单写事务保存 recovery_backup 副本、替换业务数据、重置撤销链并推进业务版本。
+ * 失败：整个事务回滚，原数据保持；成功恢复的副本独立留存。
  * 红线：备份是纯数据 JSON——**不执行**其中任何代码（不 eval、不 new Function）。
  */
 import { db } from './database'
 import { operationLogRepo, now } from './repositories'
 import { getDataRevision, withDataRevision } from './dataRevision'
 import type { Assistant, Course, DutySchedule, ScheduleSnapshot } from './schema'
+import { normalizeRules, validateAssistantOverrides, validateRules } from '../algorithms/types'
 
 export const BACKUP_FORMAT_VERSION = 1
 
@@ -33,7 +33,7 @@ export interface BackupContent {
 export interface BackupFile {
   formatVersion: number
   exportedAt: string
-  /** 完整备份含个人资料（电话/QQ/班级）——展示层必须标注 */
+  /** 完整备份含个人资料（姓名/学号/电话/QQ/班级）——展示层必须标注 */
   includesPersonalInfo: boolean
   dataRevision: number
   counts: { assistants: number; courses: number; dutySchedule: number; scheduleSnapshots: number }
@@ -42,8 +42,8 @@ export interface BackupFile {
   checksum: string
 }
 
-/** 恢复时不应从备份带入、而应重置/重建的 config 键 */
-const RESET_CONFIG_KEYS = ['adjustJournal', 'dataRevision', 'scheduleWriteRevision']
+/** 派生配置和已停用的模板设置不随业务备份导出或恢复。 */
+const EXCLUDED_CONFIG_KEYS = ['adjustJournal', 'dataRevision', 'scheduleWriteRevision', 'templates']
 
 function fnv1a(text: string): string {
   let h = 0x811c9dc5
@@ -64,6 +64,57 @@ function contentChecksum(c: BackupContent): string {
     k: [...c.config].sort((x, y) => x.key.localeCompare(y.key)),
   })
   return fnv1a(canonical)
+}
+
+function containsPersonalInfo(c: BackupContent): boolean {
+  return c.assistants.length > 0 || c.scheduleSnapshots.some((s) => (s.meta?.assistants.length ?? 0) > 0)
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const positiveInt = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0
+const text = (v: unknown): v is string => typeof v === 'string'
+const optionalText = (v: unknown): boolean => v === undefined || text(v)
+const optionalCount = (v: unknown): boolean => v === undefined || (Number.isSafeInteger(v) && (v as number) >= 0)
+const day = (v: unknown): boolean => positiveInt(v) && v <= 7
+const optionalBoolean = (v: unknown): boolean => v === undefined || typeof v === 'boolean'
+
+function validAssistant(v: Record<string, unknown>): boolean {
+  return text(v.studentNo) && v.studentNo.trim().length > 0 && text(v.name) && v.name.trim().length > 0 &&
+    ['undergrad', 'graduate'].includes(v.identity as string) && text(v.createdAt) && text(v.updatedAt) &&
+    ['phone', 'qq', 'className'].every((k) => optionalText(v[k])) &&
+    optionalCount(v.customMinSections) && optionalCount(v.customMaxSections) &&
+    validateAssistantOverrides([{ id: v.id as number, name: v.name,
+      minSections: v.customMinSections as number | undefined, maxSections: v.customMaxSections as number | undefined }]).length === 0 &&
+    (v.timetableStatus === undefined || ['ready', 'confirmed_empty', 'needs_review'].includes(v.timetableStatus as string))
+}
+
+function validCourse(v: Record<string, unknown>): boolean {
+  return positiveInt(v.assistantId) && text(v.courseNo) && text(v.courseName) && day(v.dayOfWeek) &&
+    text(v.sectionText) && [v.sectionStart, v.sectionEnd].every((n) => n === null || positiveInt(n)) &&
+    Array.isArray(v.weekRanges) && v.weekRanges.every((r) => Array.isArray(r) && r.length === 2 &&
+      positiveInt(r[0]) && positiveInt(r[1]) && r[0] <= r[1]) &&
+    (v.kind === undefined || ['theory', 'experiment'].includes(v.kind as string)) &&
+    ['location', 'teacher', 'note'].every((k) => optionalText(v[k]))
+}
+
+function validDuty(v: Record<string, unknown>): boolean {
+  return positiveInt(v.weekNo) && day(v.dayOfWeek) && text(v.timeSlot) && v.timeSlot.length > 0 &&
+    positiveInt(v.assistantId) && ['normal', 'conflict'].includes(v.status as string) &&
+    ['auto', 'manual'].includes(v.source as string) && text(v.createdAt) && text(v.updatedAt) &&
+    optionalBoolean(v.locked) && optionalText(v.continuityExceptionReason)
+}
+
+function validSnapshot(v: Record<string, unknown>): boolean {
+  return text(v.label) && text(v.createdAt) && Array.isArray(v.data) &&
+    v.data.every((r) => isRecord(r) && validDuty(r) && (r.id === undefined || positiveInt(r.id))) &&
+    (v.meta === undefined || (isRecord(v.meta) && positiveInt(v.meta.formatVersion) && validRules(v.meta.rules) &&
+      Array.isArray(v.meta.assistants) && v.meta.assistants.every((a) => isRecord(a) && positiveInt(a.id) && text(a.name))))
+}
+
+function validRules(value: unknown): boolean {
+  if (value === null) return true // 尚未保存配置的快照使用默认规则。
+  if (!isRecord(value)) return false
+  try { return validateRules(normalizeRules(value)).length === 0 } catch { return false }
 }
 
 export interface BackupExport {
@@ -93,13 +144,13 @@ export async function createBackup(): Promise<BackupExport> {
     courses,
     dutySchedule,
     scheduleSnapshots,
-    config: configAll.filter((e) => !RESET_CONFIG_KEYS.includes(e.key)),
+    config: configAll.filter((e) => !EXCLUDED_CONFIG_KEYS.includes(e.key)),
   }
   const file: BackupFile = {
     formatVersion: BACKUP_FORMAT_VERSION,
     exportedAt: now(),
-    includesPersonalInfo: assistants.some((a) => a.phone || a.qq),
-    dataRevision: await getDataRevision(),
+    includesPersonalInfo: containsPersonalInfo(content),
+    dataRevision: Number(configAll.find((e) => e.key === 'dataRevision')?.value ?? 0),
     counts: {
       assistants: assistants.length,
       courses: courses.length,
@@ -127,14 +178,16 @@ export interface BackupValidation {
 
 /** 完整校验：结构/版本/摘要/唯一键/引用。任何一项不过即拒绝恢复。 */
 export function validateBackup(json: string): BackupValidation {
-  let file: BackupFile
+  let parsed: unknown
   try {
-    file = JSON.parse(json) as BackupFile
+    parsed = JSON.parse(json)
   } catch {
     return { ok: false, errors: ['不是有效的 JSON 文件'] }
   }
+  if (!isRecord(parsed)) return { ok: false, errors: ['备份根节点必须是对象'] }
+  const file = parsed as unknown as BackupFile
   const errors: string[] = []
-  if (typeof file.formatVersion !== 'number') errors.push('缺少格式版本信息')
+  if (!positiveInt(file.formatVersion)) errors.push('格式版本必须是正整数')
   else if (file.formatVersion > BACKUP_FORMAT_VERSION)
     errors.push(`备份来自更新版本的程序（v${file.formatVersion} > 本程序支持 v${BACKUP_FORMAT_VERSION}），请先升级程序再导入`)
   // 结构完整性：五个内容字段必须齐全且为数组——缺任一项时后续 .map 会抛异常，
@@ -152,7 +205,26 @@ export function validateBackup(json: string): BackupValidation {
   if (errors.length > 0) return { ok: false, errors }
 
   const c = file.content
-  // 摘要检错
+  const tables = [
+    ['助理', c.assistants, validAssistant], ['课程', c.courses, validCourse],
+    ['排班', c.dutySchedule, validDuty], ['快照', c.scheduleSnapshots, validSnapshot],
+  ] as const
+  for (const [label, rows, valid] of tables) {
+    if (rows.some((r) => !isRecord(r) || !positiveInt(r.id) || !valid(r))) errors.push(`${label}记录结构或主键不合法`)
+    const ids = rows.filter(isRecord).map((r) => r.id)
+    if (new Set(ids).size !== ids.length) errors.push(`${label}存在重复主键`)
+  }
+  if (c.config.some((e) => !isRecord(e) || !text(e.key) || !e.key.trim() || !Object.prototype.hasOwnProperty.call(e, 'value'))) {
+    errors.push('配置记录结构不合法')
+  } else if (new Set(c.config.map((e) => e.key)).size !== c.config.length) errors.push('存在重复配置键')
+  for (const entry of c.config.filter(isRecord)) {
+    if (entry.key === 'rules' && !validRules(entry.value)) errors.push('排班规则配置不合法')
+  }
+  const assistantIds = new Set(c.assistants.filter(isRecord).map((a) => a.id))
+  if (c.courses.some((x) => isRecord(x) && !assistantIds.has(x.assistantId))) errors.push('存在课程引用了不存在的助理')
+  if (c.dutySchedule.some((x) => isRecord(x) && !assistantIds.has(x.assistantId))) errors.push('存在排班引用了不存在的助理')
+  if (errors.length > 0) return { ok: false, errors }
+  // v1 旧备份的摘要包含模板设置，校验时使用完整原始内容。
   if (file.checksum !== contentChecksum(c)) errors.push('内容摘要不一致——文件可能已损坏或被篡改')
   // 唯一键
   const nos = c.assistants.map((a) => a.studentNo)
@@ -176,7 +248,7 @@ export function validateBackup(json: string): BackupValidation {
         scheduleSnapshots: c.scheduleSnapshots.length,
       },
       exportedAt: file.exportedAt,
-      includesPersonalInfo: file.includesPersonalInfo === true,
+      includesPersonalInfo: containsPersonalInfo(c),
     },
   }
 }
@@ -189,8 +261,8 @@ export interface RestoreResult {
 
 /**
  * 受控恢复。前提：调用方已用 validateBackup 校验并向用户展示过范围与数量。
- * 步骤：①当前数据存 recovery_backup（独立表隔离）②单写事务整体替换
- * ③重置撤销链、业务版本前进并记录来源日志。②失败 → 原数据保持（Dexie 回滚）。
+ * 保存恢复副本、替换、计数校验、重置撤销链和推进版本均在同一写事务内。
+ * 其他连接的写入不会落入“副本已读、业务表尚未清空”的窗口。
  */
 export async function restoreBackup(json: string): Promise<RestoreResult> {
   const v = validateBackup(json)
@@ -198,40 +270,33 @@ export async function restoreBackup(json: string): Promise<RestoreResult> {
   const file = JSON.parse(json) as BackupFile
   const c = file.content
 
-  // ① 独立恢复副本（不随主数据清空；保留最近 5 份）
-  const [curAssistants, curCourses, curDuty, curSnaps, curConfig] = await db.transaction(
-    'r',
-    [db.assistant, db.course, db.duty_schedule, db.schedule_snapshot, db.config],
-    async () =>
-      Promise.all([
+  const { revision, result } = await withDataRevision(
+    null,
+    [db.assistant, db.course, db.duty_schedule, db.schedule_snapshot, db.config, db.operation_log, db.recovery_backup],
+    async () => {
+      const currentRevision = await getDataRevision()
+      const [curAssistants, curCourses, curDuty, curSnaps, curConfig] = await Promise.all([
         db.assistant.toArray(),
         db.course.toArray(),
         db.duty_schedule.toArray(),
         db.schedule_snapshot.toArray(),
         db.config.toArray(),
-      ]),
-  )
-  const recoveryBackupId = await db.recovery_backup.add({
-    createdAt: now(),
-    reason: '恢复备份前的当前数据副本',
-    payload: {
-      assistants: curAssistants,
-      courses: curCourses,
-      dutySchedule: curDuty,
-      scheduleSnapshots: curSnaps,
-      config: curConfig,
-    },
-  })
-  const oldCopies = await db.recovery_backup.orderBy('createdAt').toArray()
-  if (oldCopies.length > 5) {
-    await db.recovery_backup.bulkDelete(oldCopies.slice(0, oldCopies.length - 5).map((x) => x.id!))
-  }
-
-  // ② 单写事务整体替换（保留原 id——引用一致）
-  const { revision } = await withDataRevision(
-    null,
-    [db.assistant, db.course, db.duty_schedule, db.schedule_snapshot, db.config, db.operation_log],
-    async () => {
+      ])
+      const recoveryBackupId = await db.recovery_backup.add({
+        createdAt: now(),
+        reason: '恢复备份前的当前数据副本',
+        payload: {
+          assistants: curAssistants,
+          courses: curCourses,
+          dutySchedule: curDuty,
+          scheduleSnapshots: curSnaps,
+          config: curConfig,
+        },
+      })
+      const oldCopies = await db.recovery_backup.orderBy('createdAt').toArray()
+      if (oldCopies.length > 5) {
+        await db.recovery_backup.bulkDelete(oldCopies.slice(0, oldCopies.length - 5).map((x) => x.id!))
+      }
       await db.assistant.clear()
       await db.course.clear()
       await db.duty_schedule.clear()
@@ -240,36 +305,33 @@ export async function restoreBackup(json: string): Promise<RestoreResult> {
       await db.course.bulkAdd(c.courses)
       await db.duty_schedule.bulkAdd(c.dutySchedule)
       await db.schedule_snapshot.bulkAdd(c.scheduleSnapshots)
-      // config：清掉业务键后按备份恢复（rules/templates 等），派生键重置
+      // 用备份中的业务配置替换当前配置，再重建派生键。
       for (const key of await db.config.toCollection().primaryKeys()) {
         await db.config.delete(key as string)
       }
-      for (const e of c.config) await db.config.put({ key: e.key, value: e.value })
+      for (const e of c.config.filter((e) => !EXCLUDED_CONFIG_KEYS.includes(e.key))) {
+        await db.config.put({ key: e.key, value: e.value })
+      }
       await db.config.put({ key: 'adjustJournal', value: { undo: [], redo: [] } }) // 撤销链不适用于恢复后的数据
-      await db.config.put({ key: 'scheduleWriteRevision', value: (await getDataRevision()) + 1 })
+      await db.config.put({ key: 'scheduleWriteRevision', value: currentRevision + 1 })
       await operationLogRepo.add('backup.restore', {
         exportedAt: file.exportedAt,
         counts: v.summary?.counts,
         recoveryBackupId,
       })
+      const after = {
+        assistants: await db.assistant.count(),
+        courses: await db.course.count(),
+        dutySchedule: await db.duty_schedule.count(),
+        scheduleSnapshots: await db.schedule_snapshot.count(),
+      }
+      if (after.assistants !== c.assistants.length || after.courses !== c.courses.length ||
+        after.dutySchedule !== c.dutySchedule.length || after.scheduleSnapshots !== c.scheduleSnapshots.length) {
+        throw new Error('恢复校验失败：记录数与备份不一致，已回滚')
+      }
+      return { recovered: after, recoveryBackupId }
     },
   )
 
-  // ③ 恢复后重新加载校验（记录数一致；学号唯一由索引兜底）
-  const after = {
-    assistants: await db.assistant.count(),
-    courses: await db.course.count(),
-    dutySchedule: await db.duty_schedule.count(),
-    scheduleSnapshots: await db.schedule_snapshot.count(),
-  }
-  if (
-    after.assistants !== c.assistants.length ||
-    after.courses !== c.courses.length ||
-    after.dutySchedule !== c.dutySchedule.length ||
-    after.scheduleSnapshots !== c.scheduleSnapshots.length
-  ) {
-    throw new Error('恢复后校验失败：记录数与备份不一致（原数据已存恢复副本，可联系支持）')
-  }
-
-  return { recovered: after, recoveryBackupId, newRevision: revision }
+  return { ...result, newRevision: revision }
 }

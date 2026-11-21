@@ -6,6 +6,8 @@ __pycache__/
 # ==== Node / 前端构建产物 ====
 node_modules/
 dist/
+# 可选学习材料汇编，由 Markdown 源文档生成
+docs/learning-bundle.html
 
 # ==== Rust / Tauri 编译产物 ====
 src-tauri/target/
@@ -29,11 +31,26 @@ Desktop.ini
 # ==== AI 助手本地记忆（工作会话数据，非项目源码） ====
 .workbuddy/
 
+# ==== 本机密钥与业务数据副本 ====
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.bundle
+*.patch
+*.crsm-backup.json
+crsm-backup-*.json
+
 # ==== Office 临时锁文件 ====
 ~$*
 
 # ==== 表格 ====
 # 默认忽略所有 xlsx（真实课程表含个人信息，一律不入库）
 *.xlsx
-# 例外：samples/ 下的**脱敏**样例是解析器的集成测试夹具，需要随仓库分发
-!samples/*.xlsx
+# 仅允许已审查的三份脱敏回归夹具，避免误加入新的个人课表
+!samples/示例学生A.xlsx
+!samples/示例学生B.xlsx
+!samples/示例学生C.xlsx

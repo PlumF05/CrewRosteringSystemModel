@@ -6,15 +6,14 @@
  * 设计要点（计划 §7 + §5.1）：
  * - 每个操作是**一个原子事务**（CAS：携带期望 dataRevision，陈旧写入拒绝）；
  * - 写前用**独立评价器**复算"改完后的整周终态"，与改前终态做差——
- *   差集非空即拒绝并给出明细（复用 evaluate.ts 的硬约束口径；已存在的旧问题
- *   不阻塞无关操作）；手动短段仅在登记例外原因后放行（只豁免连续性）；
+ *   业务冲突仅给出原因，允许手动保存；原因写入操作日志。数据完整性错误仍拒绝；
  * - 候选列表逐人给出"为什么不能排"（有课/时段已满/个人上限/状态不可排/已在此时段），
- *   空冲突清单不冒充安全（未知节次课程按保守阻断并提示核对）。
+ *   候选显示的冲突原因不再禁止选择，重复安排除外。
  */
 import { db } from './database'
 import { operationLogRepo, now } from './repositories'
 import { withDataRevision } from './dataRevision'
-import { StaleDataError } from './dataRevision'
+import { StaleDataError, getDataRevision } from './dataRevision'
 import { evaluateSchedule, type ContinuityException, type EvaluationReport, type LockEntry, type Violation } from '../algorithms/evaluate'
 import { normalizeRules, type Assignment, type CourseInput, type SchedulingRules } from '../algorithms/types'
 import { isSchedulableStatus, timetableStatusOf } from '../algorithms/timetableStatus'
@@ -30,6 +29,62 @@ export interface SlotCandidate {
   eligible: boolean
   /** 不可排原因（可展示） */
   reason?: string
+}
+
+/** 手调显示数据与 CAS 版本在同一只读事务读取，不能给旧数据显示标记新版本。 */
+export async function readManualAdjustContext(weekNo: number, dayOfWeek: number, timeSlot: string) {
+  return db.transaction('r', [db.config, db.assistant, db.course, db.duty_schedule], async () => {
+    const [rows, assistants, candidates, rulesEntry] = await Promise.all([
+      db.duty_schedule.where('weekNo').equals(weekNo).toArray(),
+      db.assistant.orderBy('name').toArray(),
+      getSlotCandidates(weekNo, dayOfWeek, timeSlot),
+      db.config.get('rules'),
+    ])
+    const revision = await getDataRevision()
+    const ctx = await loadWeekContext()
+    const warnings = evaluateSchedule(toEvaluation(ctx, weekNo, rows)).violations
+    return { weekNo, rows, assistants, courses: ctx.courses, candidates,
+      rules: normalizeRules(rulesEntry?.value as Partial<SchedulingRules> | undefined), revision, warnings }
+  })
+}
+
+export type ManualAdjustContext = Awaited<ReturnType<typeof readManualAdjustContext>>
+
+export type ManualPlacement =
+  | { kind: 'move'; rowId: number; to: { dayOfWeek: number; timeSlot: string } }
+  | { kind: 'add'; assistantId: number; to: { dayOfWeek: number; timeSlot: string }; continuityExceptionReason?: string }
+
+/** 只预览，不读写数据库。使用弹窗打开时的一致快照，确认时仍由事务复核并检查版本。 */
+export function previewManualPlacement(input: ManualAdjustContext, placement: ManualPlacement): {
+  conflicts: Violation[]; notices: string[]
+} {
+  let previous: DutySchedule | undefined
+  let next: DutySchedule
+  if (placement.kind === 'move') {
+    previous = input.rows.find(r => r.id === placement.rowId)
+    if (!previous) throw new Error('该安排已不存在，请重新选择')
+    next = { ...previous, ...placement.to }
+  } else {
+    next = { weekNo: input.weekNo, ...placement.to, assistantId: placement.assistantId,
+      source: 'manual', status: 'normal', locked: true, createdAt: '', updatedAt: '',
+      continuityExceptionReason: placement.continuityExceptionReason }
+  }
+  const afterRows = [...input.rows.filter(r => previous === undefined || r.id !== previous.id), next]
+  const after = evaluateSchedule(toEvaluation(input, input.weekNo, afterRows, previous?.id))
+  const notices: string[] = []
+  const assistant = input.assistants.find(a => a.id === next.assistantId)
+  if (assistant) {
+    const status = timetableStatusOf(assistant, input.courses.some(c => c.assistantId === next.assistantId))
+    if (!isSchedulableStatus(status)) {
+      notices.push(status === 'missing' ? '未导入课表（未确认无课），请人工核对该助理是否可值班' : '课表含无法识别节次，待核对')
+    }
+  }
+  notices.push(...after.gaps.filter(g => g.type === 'needs-review'
+    && g.assistantId === next.assistantId && g.dayOfWeek === next.dayOfWeek).map(g => g.message))
+  return {
+    conflicts: diffViolations(evaluateSchedule(toEvaluation(input, input.weekNo, input.rows)), after),
+    notices: [...new Set(notices)],
+  }
 }
 
 /** 课程在某周是否对占用判定生效（与 greedy/evaluate 同口径：uniform 任一周有课即占用） */
@@ -184,7 +239,7 @@ function toEvaluation(
 const violationKey = (v: Violation) => `${v.type}|${v.dayOfWeek}|${v.slotKey}|${v.assistantId}|${v.message}`
 
 /**
- * 差分校验：改后终态相对改前**新增**的硬违规必须为空。
+ * 差分检查：改后终态相对改前新增的业务冲突作为警告返回。
  * 已存在的旧问题（遗留数据）不阻塞无关操作。
  */
 function diffViolations(before: EvaluationReport, after: EvaluationReport): Violation[] {
@@ -203,28 +258,44 @@ class ManualAdjustRejected extends Error {
   }
 }
 
+/** 业务冲突只作提示；不存在的人员与重复记录仍是数据完整性错误。 */
+function checkIntegrity(violations: Violation[]): void {
+  const invalid = violations.filter(v => v.type === 'duplicate' || v.type === 'unknown-assistant')
+  if (invalid.length) throw new ManualAdjustRejected(invalid)
+}
+
+function checkPosition(weekNo: number, day: number, slot: string): void {
+  if (!Number.isInteger(weekNo) || weekNo < 1 || !Number.isInteger(day) || day < 1 || day > 7 ||
+    !/^c\d+$/.test(slot) || sectionOrdinal(slot.slice(1)) === null) {
+    throw new Error('周次、星期或节次格式无效')
+  }
+}
+
 // ---------- 五个原子操作（CAS） ----------
 
 export interface ManualOpResult {
   revision: number
+  warnings?: Violation[]
 }
 
-/** 添加一条手动安排（默认锁定；短段需例外原因） */
+/** 添加一条手动安排（默认锁定；业务冲突只提示，例外原因可选） */
 export async function addManualAssignment(
   params: {
     weekNo: number
     dayOfWeek: number
     timeSlot: string
     assistantId: number
-    /** 手动短段的例外原因（可空；评价器判定需要时必须提供） */
+    /** 手动短段的可选说明 */
     continuityExceptionReason?: string
   },
   expectedRevision: number | null,
 ): Promise<ManualOpResult> {
+  let warnings: Violation[] = []
   const { revision } = await withDataRevision(
     expectedRevision,
     [db.duty_schedule, db.operation_log, db.assistant, db.course],
     async () => {
+      checkPosition(params.weekNo, params.dayOfWeek, params.timeSlot)
       const ctx = await loadWeekContext()
       const rows = await db.duty_schedule.where('weekNo').equals(params.weekNo).toArray()
       const before = evaluateSchedule(toEvaluation(ctx, params.weekNo, rows))
@@ -242,7 +313,8 @@ export async function addManualAssignment(
       }
       const after = evaluateSchedule(toEvaluation(ctx, params.weekNo, [...rows, newRow]))
       const diff = diffViolations(before, after)
-      if (diff.length > 0) throw new ManualAdjustRejected(diff)
+      checkIntegrity(after.violations)
+      warnings = diff
 
       const newId = await db.duty_schedule.add(newRow)
       const name = ctx.assistants.find((a) => a.id === params.assistantId)?.name ?? `#${params.assistantId}`
@@ -252,6 +324,7 @@ export async function addManualAssignment(
         label: `第${params.weekNo}周 星期${params.dayOfWeek} ${params.timeSlot} 添加「${name}」`,
       })
       await operationLogRepo.add('schedule.manualAdd', {
+        conflicts: warnings,
         weekNo: params.weekNo,
         dayOfWeek: params.dayOfWeek,
         timeSlot: params.timeSlot,
@@ -260,11 +333,12 @@ export async function addManualAssignment(
       })
     },
   )
-  return { revision }
+  return { revision, warnings }
 }
 
 /** 移除一条安排（锁定项需先解锁或经此显式移除——操作即意图） */
 export async function removeAssignment(rowId: number, expectedRevision: number | null): Promise<ManualOpResult> {
+  let warnings: Violation[] = []
   const { revision } = await withDataRevision(
     expectedRevision,
     [db.duty_schedule, db.operation_log, db.assistant, db.course],
@@ -279,7 +353,8 @@ export async function removeAssignment(rowId: number, expectedRevision: number |
         toEvaluation(ctx, row.weekNo, rows.filter((r) => r.id !== rowId), rowId),
       )
       const diff = diffViolations(before, after)
-      if (diff.length > 0) throw new ManualAdjustRejected(diff)
+      checkIntegrity(after.violations)
+      warnings = diff
 
       await db.duty_schedule.delete(rowId)
       const name = ctx.assistants.find((a) => a.id === row.assistantId)?.name ?? `#${row.assistantId}`
@@ -289,6 +364,7 @@ export async function removeAssignment(rowId: number, expectedRevision: number |
         label: `第${row.weekNo}周 星期${row.dayOfWeek} ${row.timeSlot} 移除「${name}」`,
       })
       await operationLogRepo.add('schedule.manualRemove', {
+        conflicts: warnings,
         weekNo: row.weekNo,
         dayOfWeek: row.dayOfWeek,
         timeSlot: row.timeSlot,
@@ -297,7 +373,7 @@ export async function removeAssignment(rowId: number, expectedRevision: number |
       })
     },
   )
-  return { revision }
+  return { revision, warnings }
 }
 
 /** 跨格移动：移除 + 新位置写入，同一事务（原子移动，不产生中间态） */
@@ -306,12 +382,14 @@ export async function moveAssignment(
   to: { dayOfWeek: number; timeSlot: string },
   expectedRevision: number | null,
 ): Promise<ManualOpResult> {
+  let warnings: Violation[] = []
   const { revision } = await withDataRevision(
     expectedRevision,
     [db.duty_schedule, db.operation_log, db.assistant, db.course],
     async () => {
       const row = await db.duty_schedule.get(rowId)
       if (!row) throw new Error('该安排已不存在（可能已被其他窗口修改），请刷新')
+      checkPosition(row.weekNo, to.dayOfWeek, to.timeSlot)
       if (row.dayOfWeek === to.dayOfWeek && row.timeSlot === to.timeSlot) return
 
       const ctx = await loadWeekContext()
@@ -326,7 +404,8 @@ export async function moveAssignment(
       const afterRows = [...rows.filter((r) => r.id !== rowId), moved]
       const after = evaluateSchedule(toEvaluation(ctx, row.weekNo, afterRows, rowId))
       const diff = diffViolations(before, after)
-      if (diff.length > 0) throw new ManualAdjustRejected(diff)
+      checkIntegrity(after.violations)
+      warnings = diff
 
       await db.duty_schedule.put(moved)
       const name = ctx.assistants.find((a) => a.id === row.assistantId)?.name ?? `#${row.assistantId}`
@@ -338,6 +417,7 @@ export async function moveAssignment(
         label: `第${row.weekNo}周 移动「${name}」：星期${row.dayOfWeek} ${row.timeSlot} → 星期${to.dayOfWeek} ${to.timeSlot}`,
       })
       await operationLogRepo.add('schedule.manualMove', {
+        conflicts: warnings,
         weekNo: row.weekNo,
         from: { dayOfWeek: row.dayOfWeek, timeSlot: row.timeSlot },
         to,
@@ -345,7 +425,7 @@ export async function moveAssignment(
       })
     },
   )
-  return { revision }
+  return { revision, warnings }
 }
 
 /** 锁定 / 解锁（锁定只约束重排，不阻止老师的显式增删移） */
@@ -381,6 +461,7 @@ export async function setContinuityException(
   expectedRevision: number | null,
 ): Promise<ManualOpResult> {
   if (reason !== null && !reason.trim()) throw new Error('例外原因不能为空（需可追溯）')
+  let warnings: Violation[] = []
   const { revision } = await withDataRevision(
     expectedRevision,
     [db.duty_schedule, db.operation_log, db.assistant, db.course],
@@ -391,6 +472,13 @@ export async function setContinuityException(
       const next = { ...row, updatedAt: now() }
       if (reason === null) delete next.continuityExceptionReason
       else next.continuityExceptionReason = reason.trim()
+      const ctx = await loadWeekContext()
+      const rows = await db.duty_schedule.where('weekNo').equals(row.weekNo).toArray()
+      const before = evaluateSchedule(toEvaluation(ctx, row.weekNo, rows))
+      const after = evaluateSchedule(toEvaluation(ctx, row.weekNo, rows.map((r) => r.id === rowId ? next : r)))
+      const diff = diffViolations(before, after)
+      checkIntegrity(after.violations)
+      warnings = diff
       await db.duty_schedule.put(next)
       await appendJournal({
         kind: 'exception',
@@ -400,6 +488,7 @@ export async function setContinuityException(
         label: `第${row.weekNo}周 星期${row.dayOfWeek} ${row.timeSlot} ${reason === null ? '清除' : '登记'}短段例外`,
       })
       await operationLogRepo.add('schedule.continuityException', {
+        conflicts: warnings,
         weekNo: row.weekNo,
         dayOfWeek: row.dayOfWeek,
         timeSlot: row.timeSlot,
@@ -408,7 +497,7 @@ export async function setContinuityException(
       })
     },
   )
-  return { revision }
+  return { revision, warnings }
 }
 
 // ---------- 撤销 / 重做（S3 第二片，FE-10，2026-10-26） ----------
@@ -505,13 +594,14 @@ async function popValidEntry(
 
 /**
  * 撤销最近一步（direction='undo'）或重做（'redo'）。
- * 逆/正操作先做整周终态差分校验，非法则拒绝并说明；成功后条目在两栈间转移。
+ * 逆/正操作给出整周冲突原因但允许执行；数据完整性错误仍拒绝，成功后转移两栈。
  */
 export async function undoRedoAdjust(
   direction: 'undo' | 'redo',
   expectedRevision: number | null,
-): Promise<{ label: string } | null> {
+): Promise<{ label: string; warnings: Violation[] } | null> {
   let label = ''
+  let warnings: Violation[] = []
   await withDataRevision(
     expectedRevision,
     [db.duty_schedule, db.operation_log, db.assistant, db.course],
@@ -564,11 +654,8 @@ export async function undoRedoAdjust(
         toEvaluation(ctx, weekNo, afterRows, deleteRowId ?? target?.id),
       )
       const diff = diffViolations(before, after)
-      if (diff.length > 0) {
-        throw new ManualAdjustRejected(
-          diff.map((v) => ({ ...v, message: `${direction === 'undo' ? '撤销' : '重做'}会产生违规：${v.message}` })),
-        )
-      }
+      checkIntegrity(after.violations)
+      warnings = diff
 
       if (deleteRowId !== undefined) await db.duty_schedule.delete(deleteRowId)
       else await db.duty_schedule.put(target!)
@@ -586,10 +673,10 @@ export async function undoRedoAdjust(
       }
       to.push(entry)
       await db.config.put({ key: ADJUST_JOURNAL_KEY, value: j })
-      await operationLogRepo.add(direction === 'undo' ? 'schedule.undo' : 'schedule.redo', { label: entry.label })
+      await operationLogRepo.add(direction === 'undo' ? 'schedule.undo' : 'schedule.redo', { label: entry.label, conflicts: warnings })
     },
   )
-  return label ? { label } : null
+  return label ? { label, warnings } : null
 }
 
 export { ManualAdjustRejected, StaleDataError }

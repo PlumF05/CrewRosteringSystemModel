@@ -15,31 +15,32 @@ import { withDataRevision } from './dataRevision'
 import { evaluateSchedule } from '../algorithms/evaluate'
 import { normalizeRules, type Assignment, type CourseInput, type SchedulingRules } from '../algorithms/types'
 import { diffWeekSchedule } from '../utils/scheduleDiff'
-import { buildMultiWeekFileBuffer } from '../utils/scheduleExport'
-import type { ExportTemplateStyle } from '../templates/types'
 import type { ScheduleSnapshot } from './schema'
 
 const ADJUST_JOURNAL_KEY = 'adjustJournal'
 
 export async function createNamedSnapshot(label: string): Promise<number> {
   if (!label.trim()) throw new Error('快照名称不能为空')
-  // 跨表只读事务：排班行 / 规则 / 人员显示信息取自同一一致视图
-  const snap = await db.transaction('r', [db.duty_schedule, db.config, db.assistant], async () =>
-    Promise.all([db.duty_schedule.toArray(), db.config.get('rules'), db.assistant.toArray()]),
-  )
-  const [rows, rulesEntry, assistants] = snap
-  const id = await db.schedule_snapshot.add({
-    label: label.trim(),
-    createdAt: now(),
-    data: structuredClone(rows),
-    meta: {
-      formatVersion: 2,
-      rules: structuredClone(rulesEntry?.value ?? null),
-      assistants: assistants.map((a) => ({ id: a.id!, name: a.name })),
+  // 读取、创建和日志在同一事务内，失败时不会留下“报告失败但已经创建”的快照。
+  return db.transaction('rw',
+    [db.duty_schedule, db.config, db.assistant, db.schedule_snapshot, db.operation_log], async () => {
+      const [rows, rulesEntry, assistants] = await Promise.all([
+        db.duty_schedule.toArray(), db.config.get('rules'), db.assistant.toArray(),
+      ])
+      const id = await db.schedule_snapshot.add({
+        label: label.trim(),
+        createdAt: now(),
+        data: structuredClone(rows),
+        meta: {
+          formatVersion: 2,
+          rules: structuredClone(rulesEntry?.value ?? null),
+          assistants: assistants.map((a) => ({ id: a.id!, name: a.name })),
+        },
+      })
+      await operationLogRepo.add('snapshot.create', { label: label.trim(), rows: rows.length })
+      return id
     },
-  })
-  await operationLogRepo.add('snapshot.create', { label: label.trim(), rows: rows.length })
-  return id
+  )
 }
 
 export async function listSnapshots(): Promise<ScheduleSnapshot[]> {
@@ -47,38 +48,10 @@ export async function listSnapshots(): Promise<ScheduleSnapshot[]> {
 }
 
 export async function deleteSnapshot(id: number): Promise<void> {
-  await db.schedule_snapshot.delete(id)
-  await operationLogRepo.add('snapshot.delete', { id })
-}
-
-/**
- * 历史快照导出（S5 / FE-18）：**固定信息**——排班行、当时规则、当时人员姓名
- * 全部取自快照 meta，不被当前规则/名单/数据变化重新解释；生成时间为快照创建时间。
- * 快照不保存联系方式 → 导出**永不**含电话（更不含学号/QQ）。
- * 旧格式快照（无 meta）按当前默认规则渲染并显示 #id 姓名。
- */
-export function buildSnapshotExportBuffer(snapshot: ScheduleSnapshot, tpl?: ExportTemplateStyle): Uint8Array {
-  const rules = normalizeRules((snapshot.meta?.rules as Partial<SchedulingRules> | undefined) ?? null)
-  const nameById = new Map((snapshot.meta?.assistants ?? []).map((a) => [a.id, a.name]))
-  const weeks = [...new Set(snapshot.data.map((r) => r.weekNo))]
-    .sort((a, b) => a - b)
-    .map((weekNo) => ({
-      weekNo,
-      rows: snapshot.data
-        .filter((r) => r.weekNo === weekNo)
-        .map((r) => ({ dayOfWeek: r.dayOfWeek, timeSlot: r.timeSlot, assistantId: r.assistantId })),
-    }))
-  return buildMultiWeekFileBuffer(
-    {
-      rules,
-      nameById,
-      phoneById: new Map<number, string>(),
-      includePhone: false,
-      generatedAt: new Date(snapshot.createdAt).toLocaleString('zh-CN'),
-    },
-    weeks,
-    tpl,
-  )
+  await db.transaction('rw', [db.schedule_snapshot, db.operation_log], async () => {
+    await db.schedule_snapshot.delete(id)
+    await operationLogRepo.add('snapshot.delete', { id })
+  })
 }
 
 export interface SnapshotWeekDiff {
@@ -108,8 +81,8 @@ export async function snapshotDiff(id: number): Promise<SnapshotWeekDiff[]> {
 async function reviewSnapshotAgainstCurrent(
   snap: ScheduleSnapshot,
 ): Promise<{ ok: boolean; problems: string[] }> {
-  const [assistants, courses] = await Promise.all([db.assistant.toArray(), db.course.toArray()])
-  const rules = normalizeRules((snap.meta?.rules as Partial<SchedulingRules> | undefined) ?? null)
+  const [assistants, courses, currentRules] = await Promise.all([db.assistant.toArray(), db.course.toArray(), db.config.get('rules')])
+  const rules = normalizeRules(currentRules?.value as Partial<SchedulingRules> | undefined)
   const courseInputs: CourseInput[] = courses.map((c) => ({
     assistantId: c.assistantId,
     kind: c.kind ?? (c.note ? 'experiment' : 'theory'),
@@ -169,31 +142,31 @@ export async function restoreSnapshot(
   id: number,
   expectedRevision: number | null,
 ): Promise<{ problems: string[] }> {
-  const snap = await db.schedule_snapshot.get(id)
-  if (!snap) throw new Error('快照不存在')
-  const review = await reviewSnapshotAgainstCurrent(snap)
-  if (!review.ok) return review
+  return db.transaction('rw',
+    [db.config, db.assistant, db.course, db.schedule_snapshot, db.duty_schedule, db.operation_log], async () => {
+      const snap = await db.schedule_snapshot.get(id)
+      if (!snap) throw new Error('快照不存在')
+      const review = await reviewSnapshotAgainstCurrent(snap)
+      if (!review.ok) return review
 
-  await withDataRevision(
-    expectedRevision,
-    [db.duty_schedule, db.operation_log, db.config],
-    async () => {
-      const weeks = [...new Set(snap.data.map((r) => r.weekNo))]
-      const ts = now()
-      for (const w of weeks) {
-        await db.duty_schedule.where('weekNo').equals(w).delete()
-      }
-      await db.duty_schedule.bulkAdd(
-        snap.data.map((r) => ({ ...r, id: undefined, createdAt: ts, updatedAt: ts })),
+      await withDataRevision(
+        expectedRevision,
+        [db.duty_schedule, db.operation_log, db.config],
+        async () => {
+          const weeks = [...new Set(snap.data.map((r) => r.weekNo))]
+          const ts = now()
+          for (const w of weeks) {
+            await db.duty_schedule.where('weekNo').equals(w).delete()
+          }
+          await db.duty_schedule.bulkAdd(
+            snap.data.map((r) => ({ ...r, id: undefined, createdAt: ts, updatedAt: ts })),
+          )
+          // 恢复后旧编辑链不再适用（引用的行已被替换）。
+          await db.config.put({ key: ADJUST_JOURNAL_KEY, value: { undo: [], redo: [] } })
+          await operationLogRepo.add('snapshot.restore', { label: snap.label, weeks, rows: snap.data.length })
+        },
       )
-      // 恢复后旧编辑链不再适用（引用的行已被替换）——重置撤销/重做
-      await db.config.put({ key: ADJUST_JOURNAL_KEY, value: { undo: [], redo: [] } })
-      await operationLogRepo.add('snapshot.restore', {
-        label: snap.label,
-        weeks,
-        rows: snap.data.length,
-      })
+      return { problems: [] }
     },
   )
-  return { problems: [] }
 }

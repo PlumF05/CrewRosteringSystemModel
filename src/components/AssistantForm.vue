@@ -13,7 +13,7 @@ import type { FormInstance, FormRules } from 'element-plus'
 import { assistantRepo, configRepo, operationLogRepo } from '../db/repositories'
 import type { Assistant, Identity } from '../db/schema'
 import { IDENTITY_OPTIONS } from '../utils/dict'
-import { normalizeRules, type SchedulingRules } from '../algorithms/types'
+import { normalizeRules, validateAssistantOverrides, type SchedulingRules } from '../algorithms/types'
 
 const props = defineProps<{ modelValue: boolean; assistant: Assistant | null }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean]; saved: [] }>()
@@ -87,20 +87,17 @@ const validateStudentNoUnique = async (_rule: unknown, value: string, callback: 
   callback()
 }
 
-/** 个性化值班节数：开启时必须成对填写且 最少 ≤ 最多 */
+/** 复用算法/仓储的个人节数校验；未覆盖的字段继续跟随全局规则。 */
 const validateCustomSections = (
   _rule: unknown,
   _value: unknown,
   callback: (err?: Error) => void,
 ) => {
-  if (
-    form.customSections &&
-    form.customMinSections !== undefined &&
-    form.customMaxSections !== undefined &&
-    form.customMinSections > form.customMaxSections
-  ) {
-    return callback(new Error('最少值班节数不能大于最多值班节数'))
-  }
+  const issue = form.customSections ? validateAssistantOverrides([{
+    id: form.id ?? 0, name: form.name,
+    minSections: form.customMinSections, maxSections: form.customMaxSections,
+  }])[0] : undefined
+  if (issue) return callback(new Error(issue.message))
   callback()
 }
 
@@ -124,14 +121,15 @@ const rules: FormRules = {
 }
 
 async function handleSave() {
+  if (saving.value || !formRef.value) return
+  saving.value = true
   // validate() 不通过时抛出校验错误对象，用 try/catch 吞掉即可（界面已红字提示）
   try {
     await formRef.value?.validate()
-  } catch (e) {
-    console.error("[form] validate 未通过", e)
+  } catch {
+    saving.value = false
     return
   }
-  saving.value = true
   try {
     const payload = {
       name: form.name.trim(),
@@ -203,11 +201,11 @@ async function handleSave() {
       </el-form-item>
       <template v-if="form.customSections">
         <el-form-item label="最少节数" prop="customMinSections">
-          <el-input-number v-model="form.customMinSections" :min="0" :max="40" />
+          <el-input-number v-model="form.customMinSections" :min="0" :max="40" :precision="0" :step-strictly="true" />
           <span class="hint-inline">全局默认 {{ globalSections.min }} 节</span>
         </el-form-item>
         <el-form-item label="最多节数" prop="customMaxSections">
-          <el-input-number v-model="form.customMaxSections" :min="1" :max="60" />
+          <el-input-number v-model="form.customMaxSections" :min="1" :max="60" :precision="0" :step-strictly="true" />
           <span class="hint-inline">全局默认 {{ globalSections.max }} 节</span>
         </el-form-item>
       </template>

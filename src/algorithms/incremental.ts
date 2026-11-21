@@ -3,7 +3,7 @@
  *
  * 语义：
  * - 以**已写入方案（基准）**为出发点；只重算目标周次范围内的周，范围外周按基准原样输出；
- * - **有效锁定不动**：锁定行作为 manual 来源的保留项传入求解（沿用 V-009 的入口
+ * - **有效锁定不动**：优先处理锁定行，保留原始来源（沿用 V-009 的入口
  *   安全校验——非法锁定被拒绝并给明细，不静默丢弃/传播）；
  * - **自动安排优先保留**：基准的自动行也作为保留项传入（来源仍记 auto），
  *   非法者（如新课程冲突、容量变化）被入口校验拒绝后由求解重新安排——
@@ -13,9 +13,9 @@
  * - 差异按 (weekNo, dayOfWeek, slot, assistantId) 输出 保留/新增/移除/替换 与原因；
  *   原因只使用可验证的信息（拒绝明细/缺员补位/重新求解），不伪造唯一因果。
  *
- * 纯函数：不碰数据库；输入由调用方（incrementalService）装配。
+ * 纯函数：不碰数据库；输入由排班页面的一致快照装配。
  */
-import { evaluateSchedule } from './evaluate'
+import { evaluateSchedule, keepContinuityExceptions } from './evaluate'
 import { scheduleAll } from './greedy'
 import {
   assertRulesValid,
@@ -34,6 +34,7 @@ export interface BaselineRow {
   assistantId: number
   source: 'auto' | 'manual'
   locked?: boolean
+  continuityExceptionReason?: string
 }
 
 export interface IncrementalOptions {
@@ -91,7 +92,7 @@ function baselineAsWeek(
     locks: rows
       .filter((r) => r.locked)
       .map((r) => ({ weekNo, dayOfWeek: r.dayOfWeek, slotKey: r.slotKey, assistantId: r.assistantId })),
-    continuityExceptions: [],
+    continuityExceptions: keepContinuityExceptions(rows, weekNo),
   })
   const unmetSlots: UnmetSlot[] = []
   for (const g of report.gaps) {
@@ -233,8 +234,9 @@ export function incrementalSchedule(
   const allWeeks: number[] = []
   for (let w = rules.weekStart; w <= rules.weekEnd; w++) allWeeks.push(w)
   const [tStart, tEnd] = options.targetWeeks ?? [rules.weekStart, rules.weekEnd]
-  if (tStart < rules.weekStart || tEnd > rules.weekEnd || tStart > tEnd) {
-    throw new Error(`目标周次范围不合法（应在 ${rules.weekStart}~${rules.weekEnd} 内且起 ≤ 止）`)
+  if (!Number.isInteger(tStart) || !Number.isInteger(tEnd) ||
+    tStart < rules.weekStart || tEnd > rules.weekEnd || tStart > tEnd) {
+    throw new Error(`目标周次范围不合法（须为 ${rules.weekStart}~${rules.weekEnd} 内的整数且起 ≤ 止）`)
   }
 
   const baselineByWeek = new Map<number, BaselineRow[]>()
@@ -260,6 +262,7 @@ export function incrementalSchedule(
         locks: rows
           .filter((r) => r.locked)
           .map((r) => ({ weekNo: w, dayOfWeek: r.dayOfWeek, slotKey: r.slotKey, assistantId: r.assistantId })),
+        continuityExceptions: keepContinuityExceptions(rows, w),
       })
       return rep.legal
     })
@@ -274,15 +277,17 @@ export function incrementalSchedule(
     // 基准本身有硬违规（遗留问题）→ 继续重算修复
   }
 
-  // ---- 目标周：基准行全部作为保留项传入（锁定=manual，自动=auto 优先保留）----
+  // 目标周：锁定优先；来源与锁定是独立字段，自动项不能因锁定改标为手动。
   const keep = baseline
     .filter((r) => r.weekNo >= tStart && r.weekNo <= tEnd)
+    .sort((a, b) => Number(b.locked ?? b.source === 'manual') - Number(a.locked ?? a.source === 'manual'))
     .map((r) => ({
       weekNo: r.weekNo,
       dayOfWeek: r.dayOfWeek,
       slotKey: r.slotKey,
       assistantId: r.assistantId,
-      source: r.locked ? 'manual' : r.source,
+      source: r.source,
+      continuityExceptionReason: r.continuityExceptionReason,
     } as const))
 
   const results = scheduleAll({ ...input, keep })

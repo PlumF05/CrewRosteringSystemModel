@@ -18,6 +18,7 @@
 import { onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
+import WeeklyTimetable from "../components/WeeklyTimetable.vue";
 import {
   assistantRepo,
   configRepo,
@@ -27,7 +28,6 @@ import {
 } from "../db/repositories";
 import { importTimetableForStudent } from "../db/importService";
 import { importTimetableBatch, type BatchItemResult } from "../db/batchImportService";
-import { getActiveImportTemplate } from "../templates/templateService";
 import {
   addCourse,
   updateCourse,
@@ -62,6 +62,10 @@ const fileInput = ref<HTMLInputElement>();
 /** 查看"已存储课程表"所选的助理——与导入流程解耦（导入是自动归档的） */
 const viewAssistantId = ref<number>();
 const storedCourses = ref<Course[]>([]);
+const courseView = ref<"week" | "list">("week");
+const storedLoading = ref(false);
+const storedLoadFailed = ref(false);
+let storedRequest = 0;
 
 /** 最近一次导入的结果（导入自动完成，此处仅作结果报告与明细查看） */
 interface ImportOutcome {
@@ -101,12 +105,28 @@ async function refreshAssistants() {
 }
 
 async function loadStored() {
-  storedCourses.value = viewAssistantId.value
-    ? await courseRepo.listByAssistant(viewAssistantId.value)
-    : [];
+  const id = viewAssistantId.value;
+  const request = ++storedRequest;
+  storedLoadFailed.value = false;
+  storedLoading.value = id !== undefined;
+  if (id === undefined) {
+    storedCourses.value = [];
+    return;
+  }
+  try {
+    const courses = await courseRepo.listByAssistant(id);
+    if (request === storedRequest && id === viewAssistantId.value) {
+      storedCourses.value = courses;
+    }
+  } catch {
+    if (request === storedRequest) storedLoadFailed.value = true;
+  } finally {
+    if (request === storedRequest) storedLoading.value = false;
+  }
 }
 
 watch(viewAssistantId, () => {
+  storedCourses.value = [];
   loadStored();
   runImpact();
 });
@@ -312,6 +332,7 @@ async function runBatch(
       `批量导入完成：成功 ${ok}、失败 ${bad}、跳过 ${skip}`,
     );
     await refreshAssistants();
+    await loadStored();
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : "批量导入失败");
   } finally {
@@ -326,9 +347,7 @@ async function handleBuffer(buf: ArrayBuffer) {
   conflicts.value = [];
   needsReview.value = [];
   try {
-    // S5/FE-17：解析锚点来自启用中的导入模板（受控字段，可在模板管理调整+试解析）
-    const activeImport = await getActiveImportTemplate();
-    const result = parseTimetableWorkbook(new Uint8Array(buf), activeImport.mapping);
+    const result = parseTimetableWorkbook(new Uint8Array(buf));
 
     if (result.courses.length === 0) {
       ElMessage.error("未解析出任何课程，请确认文件是学院标准课程表");
@@ -611,11 +630,13 @@ async function handleBuffer(buf: ArrayBuffer) {
   <!-- 已存储课程表（F06：查看 + 手动编辑） -->
   <el-card class="card">
     <template #header>已存储的课程表</template>
-    <div style="display: flex; gap: 8px; align-items: center">
+    <div class="course-toolbar">
       <el-select
         v-model="viewAssistantId"
         placeholder="选择助理查看课程表"
-        style="width: 260px"
+        aria-label="选择助理"
+        class="assistant-select"
+        filterable
       >
         <el-option
           v-for="a in assistants"
@@ -632,51 +653,69 @@ async function handleBuffer(buf: ArrayBuffer) {
       >
     </div>
     <el-empty
-      v-if="storedCourses.length === 0"
+      v-if="!viewAssistantId"
+      :description="assistants.length ? '请选择要查看的助理' : '暂无助理，请先导入课表或新增助理'"
+      :image-size="60"
+      class="block"
+    />
+    <div v-else-if="storedLoadFailed" class="block">
+      <el-alert title="无法加载该助理的课表" type="error" :closable="false" show-icon />
+      <el-button class="block" @click="loadStored">重新加载</el-button>
+    </div>
+    <p v-else-if="storedLoading && !storedCourses.length" class="hint" role="status">正在加载课表…</p>
+    <el-empty
+      v-else-if="storedCourses.length === 0"
       description="该助理暂无课程记录（可点「新增课程」手动添加，或上方导入课表）"
       :image-size="60"
-      style="margin-top: 12px"
-    />
-    <el-table
-      v-else
-      :data="storedCourses"
-      border
-      size="small"
-      max-height="360"
       class="block"
-    >
-      <el-table-column prop="courseName" label="课程" min-width="140" />
-      <el-table-column label="类别" width="60">
-        <template #default="{ row }">
-          <el-tag
-            :type="row.kind === 'experiment' ? 'warning' : 'primary'"
+    />
+    <template v-else>
+      <el-tabs v-model="courseView" class="course-tabs">
+        <el-tab-pane label="周课表" name="week">
+          <WeeklyTimetable :courses="storedCourses" @edit="openCourseEdit" />
+        </el-tab-pane>
+        <el-tab-pane label="全部课程" name="list" lazy>
+          <el-table
+            :data="storedCourses"
+            border
             size="small"
+            max-height="360"
           >
-            {{ row.kind === "experiment" ? "实" : "本" }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="星期" width="70">
-        <template #default="{ row }">星期{{ row.dayOfWeek }}</template>
-      </el-table-column>
-      <el-table-column prop="sectionText" label="节次" width="130" />
-      <el-table-column label="周次" min-width="110">
-        <template #default="{ row }">{{
-          formatWeekRanges(row.weekRanges)
-        }}</template>
-      </el-table-column>
-      <el-table-column prop="location" label="地点" min-width="140" />
-      <el-table-column label="操作" width="110" fixed="right">
-        <template #default="{ row }">
-          <el-button link type="primary" size="small" @click="openCourseEdit(row as Course)"
-            >编辑</el-button
-          >
-          <el-button link type="danger" size="small" @click="askRemoveCourse(row as Course)"
-            >删除</el-button
-          >
-        </template>
-      </el-table-column>
-    </el-table>
+            <el-table-column prop="courseName" label="课程" min-width="140" />
+            <el-table-column label="类别" width="60">
+              <template #default="{ row }">
+                <el-tag
+                  :type="row.kind === 'experiment' ? 'warning' : 'primary'"
+                  size="small"
+                >
+                  {{ row.kind === "experiment" ? "实" : "本" }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="星期" width="70">
+              <template #default="{ row }">星期{{ row.dayOfWeek }}</template>
+            </el-table-column>
+            <el-table-column prop="sectionText" label="节次" width="130" />
+            <el-table-column label="周次" min-width="110">
+              <template #default="{ row }">{{
+                formatWeekRanges(row.weekRanges)
+              }}</template>
+            </el-table-column>
+            <el-table-column prop="location" label="地点" min-width="140" />
+            <el-table-column label="操作" width="110" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click="openCourseEdit(row as Course)"
+                  >编辑</el-button
+                >
+                <el-button link type="danger" size="small" @click="askRemoveCourse(row as Course)"
+                  >删除</el-button
+                >
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+      </el-tabs>
+    </template>
   </el-card>
 
   <!-- F06 课程编辑对话框（声明式，行为与助理表单一致） -->
@@ -792,6 +831,18 @@ async function handleBuffer(buf: ArrayBuffer) {
 }
 .block {
   margin-top: 12px;
+}
+.course-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.assistant-select {
+  width: min(260px, 100%);
+}
+.course-tabs {
+  margin-top: 8px;
 }
 .tag-gap {
   margin-left: 8px;

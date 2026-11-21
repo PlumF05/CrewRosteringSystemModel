@@ -74,3 +74,13 @@ export function collectGridDays(
 ): number[] {
   return [...new Set([...rules.workdays, ...rows.map((r) => r.dayOfWeek)])].sort((a, b) => a - b)
 }
+
+/** 可查看周次也取规则与已写入排班的并集，缩短周期不能隐藏历史排班。 */
+export function collectGridWeeks(
+  rules: Pick<SchedulingRules, 'weekStart' | 'weekEnd'>,
+  rows: ReadonlyArray<{ weekNo: number }>,
+): number[] {
+  const weeks: number[] = []
+  for (let week = rules.weekStart; week <= rules.weekEnd; week++) weeks.push(week)
+  return [...new Set([...weeks, ...rows.map((row) => row.weekNo)])].sort((a, b) => a - b)
+}

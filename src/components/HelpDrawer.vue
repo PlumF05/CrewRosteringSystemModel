@@ -8,7 +8,7 @@
  *
  * 说明内容为静态文案，集中在本组件内便于维护；若后续需要多语言或外链文档，可再抽取。
  *
- * 图文步骤（2026-09-18 增补）：「获取课程表文件」分区内嵌三张操作截图，
+ * 图文步骤：「获取课程表文件」分区内嵌操作截图与不含个人课表的查询示意图，
  * 素材位于 `src/assets/help/`，通过 ES import 引入（见下方注释的取舍说明）。
  * 截图替换方式：用同名文件覆盖即可；但 `desc` 文案引用了截图内的标注编号，
  * 若新截图的红框位置或标注编号有变化，需同步更新对应 `desc`。
@@ -24,7 +24,7 @@ import { ref, watch } from "vue";
  *   ③ 不依赖 base / 部署路径，浏览器预览与 Tauri 桌面端表现一致。
  */
 import step01 from "../assets/help/step-01-course-menu.png";
-import step02 from "../assets/help/step-02-timetable-query.png";
+import step02 from "../assets/help/step-02-timetable-query.svg";
 import step03 from "../assets/help/step-03-export-excel.png";
 
 /** 单条图文步骤 */
@@ -56,7 +56,7 @@ const COURSE_FILE_STEPS: HelpStep[] = [
   {
     title: "「课表查询」→「学生课程表」→「打印」",
     desc: "左侧菜单依次点击「课表查询」（标注 1）与展开后的「学生课程表」（标注 2）；右侧课表显示出来后，点击「打印」按钮（标注 3），打开课表查看页。",
-    caption: "课表查询路径与「打印」入口",
+    caption: "课表查询路径与「打印」入口（操作示意）",
     src: step02,
   },
   {
@@ -216,9 +216,10 @@ const activeNames = ref<string[]>(["quick", "course-file", "faq"]);
         </el-collapse-item>
 
         <el-collapse-item name="courses">
-          <template #title><b>课程表管理（导入）</b></template>
+          <template #title><b>课程表管理（导入与查看）</b></template>
           <ul class="items">
             <li>仅支持学院标准 <b>xlsx</b> 格式。</li>
+            <li>在「已存储的课程表」选择助理，可切换周次查看理论课和实验课。</li>
             <li>
               导入即自动归档：该学号已存在 →
               更新姓名与身份类型（电话/QQ/班级保留不动）； 不存在 →
@@ -275,7 +276,15 @@ const activeNames = ref<string[]>(["quick", "course-file", "faq"]);
               「写入全部周排班」：清空各周后写入（覆盖旧排班），请确认后再写入。
             </li>
             <li>
-              「导出第 N 周排班」：生成 xlsx，
+              手动调整：点击值班表格子后可查看完整周表。原班次只有一人时自动选中；多人时先点要移动的人，
+              再点目标班次和「确认调整」。空班次可选择助理添加，整周空白也可手动安排。
+            </li>
+            <li>
+              点选或关闭不会保存；课程、人数等业务冲突仅提示原因，仍可确认。重复安排会拦截；
+              其他窗口已修改数据时会刷新周表，请重新选择。锁定、移除与短段例外在「所选人员的其他操作」中。
+            </li>
+            <li>
+              「导出第 N 周排班」和「导出多周工作簿」均使用学院排班表版式生成 xlsx，
               默认含值班人<b>电话</b>（姓名与电话上下两行）；关闭"含电话"则只导出姓名。
             </li>
           </ul>
@@ -286,7 +295,7 @@ const activeNames = ref<string[]>(["quick", "course-file", "faq"]);
           <ul class="faq">
             <li>
               <b>为什么有人被排在上课时间？</b>
-              多半是该课程未导入、周次不覆盖等原因。
+              可能是该课程未导入、周次不覆盖，或手动调整时选择忽略了冲突提示。
               课程表更新后请重新生成排班；导入时系统也会提示与既有排班的冲突。
             </li>
             <li>
@@ -295,9 +304,9 @@ const activeNames = ref<string[]>(["quick", "course-file", "faq"]);
               增加助理等。
             </li>
             <li>
-              <b>改了排班配置，为什么旧排班看起来变空 / 缺了几行？</b>
-              排班表按当前规则显示，改过上班节次或工作日后，建议重新生成；
-              已写入的数据不会丢失，重新生成即可对齐。
+              <b>改了排班配置，旧排班会消失吗？</b>
+              已写入的周次、节次和工作日仍会显示，表格同时包含当前规则与历史安排。
+              旧安排可能不再符合新规则，可先备份或创建快照，再检查重排预览与变动明细。
             </li>
             <li>
               <b>删除助理会影响什么？</b>

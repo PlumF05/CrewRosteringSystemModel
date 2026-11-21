@@ -8,6 +8,8 @@
  * 3. 单元测试可以针对 repo 独立进行。
  */
 import { db } from './database'
+import { withDataRevision } from './dataRevision'
+import { assertAssistantOverridesValid } from '../algorithms/types'
 import type {
   Assistant,
   ConfigEntry,
@@ -37,28 +39,35 @@ export const now = (): string => new Date().toISOString()
 
 type NewAssistant = Omit<Assistant, 'id' | 'createdAt' | 'updatedAt'>
 
+function assertAssistantSections(a: Pick<Assistant, 'name' | 'customMinSections' | 'customMaxSections'>, id = 0): void {
+  assertAssistantOverridesValid([{ id, name: a.name, minSections: a.customMinSections, maxSections: a.customMaxSections }])
+}
+
 export const assistantRepo = {
   /** 新增助理；学号重复抛 DuplicateStudentNoError（唯一索引兜底 + 主动查重给友好错误） */
   async add(a: NewAssistant): Promise<number> {
-    const dup = await db.assistant.where('studentNo').equals(a.studentNo).count()
-    if (dup > 0) throw new DuplicateStudentNoError(a.studentNo)
-    const ts = now()
-    return db.assistant.add({ ...a, createdAt: ts, updatedAt: ts })
+    assertAssistantSections(a)
+    const { result } = await withDataRevision(null, [db.assistant], async () => {
+      const dup = await db.assistant.where('studentNo').equals(a.studentNo).count()
+      if (dup > 0) throw new DuplicateStudentNoError(a.studentNo)
+      const ts = now()
+      return db.assistant.add({ ...a, createdAt: ts, updatedAt: ts })
+    })
+    return result
   },
 
   async update(id: number, patch: Partial<NewAssistant>): Promise<number> {
-    if (patch.studentNo !== undefined) {
-      const clash = await db.assistant
-        .where('studentNo')
-        .equals(patch.studentNo)
-        .filter((x) => x.id !== id)
-        .count()
-      if (clash > 0) throw new DuplicateStudentNoError(patch.studentNo)
-    }
-    // 2026-09-13：改为"读取-合并-写回"。原因：Dexie 的 update() 不会因字段值为
-    // undefined 而删除已有字段，导致"关闭个性化值班节数"后旧覆盖值残留、
-    // 界面上看似关闭实际仍生效。此实现下 patch 中值为 undefined 的字段会被**删除**。
-    return db.transaction('rw', db.assistant, async () => {
+    const { result } = await withDataRevision(null, [db.assistant], async () => {
+      if (patch.studentNo !== undefined) {
+        const clash = await db.assistant
+          .where('studentNo')
+          .equals(patch.studentNo)
+          .filter((x) => x.id !== id)
+          .count()
+        if (clash > 0) throw new DuplicateStudentNoError(patch.studentNo)
+      }
+      // 读取-合并-写回：patch 中值为 undefined 的可选字段必须真正删除，
+      // 否则关闭个性化节数后，旧覆盖值仍会参与排班。
       const rec = await db.assistant.get(id)
       if (!rec) return 0
       const next = { ...rec } as Record<string, unknown>
@@ -67,13 +76,15 @@ export const assistantRepo = {
         else next[k] = v
       }
       next.updatedAt = now()
+      assertAssistantSections(next as unknown as Assistant, id)
       await db.assistant.put(next as unknown as Assistant)
       return id
     })
+    return result
   },
 
   async remove(id: number): Promise<void> {
-    await db.transaction('rw', db.assistant, db.course, db.duty_schedule, async () => {
+    await withDataRevision(null, [db.assistant, db.course, db.duty_schedule], async () => {
       // 级联清理（2026-09-13 补齐）：助理删除后，其课程表与排班记录都失去归属，
       // 一并删除。此前只清理了 course，留下引用已删除助理的"孤儿排班"，
       // 会在排班表与导出文件中显示为 "#id" 而非姓名，破坏数据完整性。
@@ -106,10 +117,11 @@ type NewCourse = Omit<Course, 'id'>
 export const courseRepo = {
   /** 整体替换某助理的课程表（导入语义：一个文件 = 该生课程的最终状态） */
   async replaceForAssistant(assistantId: number, courses: NewCourse[]): Promise<number> {
-    return db.transaction('rw', db.course, async () => {
+    const { result } = await withDataRevision(null, [db.course], async () => {
       await db.course.where('assistantId').equals(assistantId).delete()
       return db.course.bulkAdd(courses.map((c) => ({ ...c, assistantId })))
     })
+    return result
   },
 
   listByAssistant(assistantId: number): Promise<Course[]> {
@@ -135,30 +147,33 @@ export const dutyScheduleRepo = {
   async add(d: NewDuty): Promise<number> {
     const ts = now()
     try {
-      return await db.duty_schedule.add({
+      const { result } = await withDataRevision(null, [db.duty_schedule], () => db.duty_schedule.add({
         status: 'normal',
         source: 'auto',
         ...d,
         createdAt: ts,
         updatedAt: ts,
-      } as DutySchedule)
+      } as DutySchedule))
+      return result
     } catch (e) {
       throw toDutyError(e, d)
     }
   },
 
   async update(id: number, patch: Partial<DutySchedule>): Promise<number> {
-    return db.duty_schedule.update(id, { ...patch, updatedAt: now() })
+    const { result } = await withDataRevision(null, [db.duty_schedule], () =>
+      db.duty_schedule.update(id, { ...patch, updatedAt: now() }))
+    return result
   },
 
   async remove(id: number): Promise<void> {
-    await db.duty_schedule.delete(id)
+    await withDataRevision(null, [db.duty_schedule], () => db.duty_schedule.delete(id))
   },
 
   /** 批量删除（2026-09-13 增补：供"导入课程表后清除冲突排班"使用） */
   async removeMany(ids: number[]): Promise<void> {
     if (ids.length === 0) return
-    await db.duty_schedule.bulkDelete(ids)
+    await withDataRevision(null, [db.duty_schedule], () => db.duty_schedule.bulkDelete(ids))
   },
 
   /** 某周完整排班（周视图渲染的数据源） */
@@ -177,7 +192,8 @@ export const dutyScheduleRepo = {
 
   /** 清空某周排班（全量重排前调用） */
   async clearWeek(weekNo: number): Promise<void> {
-    await db.duty_schedule.where('weekNo').equals(weekNo).delete()
+    await withDataRevision(null, [db.duty_schedule], () =>
+      db.duty_schedule.where('weekNo').equals(weekNo).delete())
   },
 
   // 整周替换 replaceWeek 已于 2026-10-26 自查时删除：它是审计 §5.2
@@ -212,7 +228,13 @@ export const configRepo = {
     return entry?.value as T | undefined
   },
   async set(key: string, value: unknown): Promise<void> {
-    await db.config.put({ key, value })
+    if (key === 'rules') {
+      await withDataRevision(null, [db.config], async () => {
+        await db.config.put({ key, value })
+      })
+    } else {
+      await db.config.put({ key, value })
+    }
   },
 }
 

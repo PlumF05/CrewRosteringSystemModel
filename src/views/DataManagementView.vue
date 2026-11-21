@@ -2,15 +2,15 @@
 /**
  * 数据管理页（S5 第三片 / FE-19/20，2026-10-26）：版本化备份导出与受控恢复。
  *
- * 备份 = 单个 JSON 文件（含助理/课程/排班/快照/规则与模板配置），完整备份含
- * 个人资料（电话/QQ）——界面明确标注；不含原始课表 xlsx。
+ * 备份 = 单个 JSON 文件（含助理/课程/排班/快照/规则配置），完整备份含
+ * 个人资料（姓名/学号/电话/QQ/班级）——界面明确标注；不含原始课表 xlsx。
  * 恢复 = 校验（版本/摘要/唯一键/引用）→ 展示范围与数量 → 确认 → 当前数据先存
  * 独立恢复副本 → 单事务整体替换 → 重载校验。失败原数据保持。
  */
 import { ref } from 'vue'
 import { Download, UploadFilled } from '@element-plus/icons-vue'
 import { createBackup, restoreBackup, validateBackup, type BackupValidation } from '../db/backupService'
-import { isTauri, saveXlsx } from '../utils/fileAccess'
+import { isTauri, saveJson } from '../utils/fileAccess'
 
 const exporting = ref(false)
 const restoring = ref(false)
@@ -26,11 +26,11 @@ async function doBackup() {
   try {
     const b = await createBackup()
     const bytes = new TextEncoder().encode(b.json)
-    const saved = await saveXlsx(b.filename, bytes)
+    const saved = await saveJson(b.filename, bytes)
     if (saved) {
       ElMessage.success(
         b.summary.includesPersonalInfo
-          ? `已保存 ${b.filename}（⚠ 含个人资料：电话/QQ，请妥善保管）`
+          ? `已保存 ${b.filename}（含个人资料：姓名/学号/联系方式等，请妥善保管）`
           : `已保存 ${b.filename}`,
       )
       return
@@ -44,7 +44,7 @@ async function doBackup() {
     a.download = b.filename
     a.click()
     URL.revokeObjectURL(url)
-    ElMessage.success(`已生成 ${b.filename}`)
+    ElMessage.success(`已生成 ${b.filename}${b.summary.includesPersonalInfo ? '（含姓名/学号/联系方式等个人资料，请妥善保管）' : ''}`)
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : '备份失败')
   } finally {
@@ -98,7 +98,7 @@ async function doRestore() {
       type="info"
       :closable="false"
       style="margin-bottom: 14px"
-      title="备份把全部业务数据（助理/课程/排班/命名快照/规则与模板配置）导出为一个 JSON 文件，可用于换机交接或灾难恢复。恢复是整体替换：当前数据会先另存一份恢复副本。备份不含原始课表 xlsx 文件。"
+      title="备份把助理、课程、排班、命名快照和排班规则导出为一个 JSON 文件，可用于换机或恢复。恢复前会另存一份当前数据的副本。备份不含原始课表文件。"
     />
     <div class="btn-row">
       <el-button type="primary" :icon="Download" :loading="exporting" @click="doBackup">
@@ -135,8 +135,8 @@ async function doRestore() {
           style="margin-top: 10px"
           :title="
             pendingValidation.summary.includesPersonalInfo
-              ? '该备份包含个人资料（电话/QQ）'
-              : '该备份不含个人资料'
+              ? '该备份包含个人资料（姓名/学号/联系方式等）'
+              : '未检测到助理个人资料，请仍妥善保管备份文件'
           "
         />
         <div class="hint-b">

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_RULES, type SchedulingRules } from '../algorithms/types'
-import { collectGridDays, collectGridKeys } from './scheduleGrid'
+import { collectGridDays, collectGridKeys, collectGridWeeks } from './scheduleGrid'
 
 /**
  * 排班网格骨架测试（2026-09-13 增补）。
@@ -15,6 +15,17 @@ const rules: SchedulingRules = {
   workdays: [1, 2],
   workSections: [{ start: 1, end: 2, label: '上午' }],
 }
+
+describe('collectGridWeeks', () => {
+  it('缩短当前周期后仍可查看历史周，并排序去重', () => {
+    expect(collectGridWeeks({ weekStart: 3, weekEnd: 4 }, [
+      { weekNo: 17 }, { weekNo: 1 }, { weekNo: 3 }, { weekNo: 17 },
+    ])).toEqual([1, 3, 4, 17])
+  })
+  it('空库仍可查看当前规则内的周次', () => {
+    expect(collectGridWeeks({ weekStart: 3, weekEnd: 4 }, [])).toEqual([3, 4])
+  })
+})
 
 describe('collectGridKeys（行 = 节次，规则 ∪ 数据）', () => {
   it('规则内节次带上课时间', () => {

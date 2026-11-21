@@ -12,8 +12,27 @@
  */
 import { db } from './database'
 import { now } from './repositories'
-import { withDataRevision } from './dataRevision'
+import { getDataRevision, withDataRevision } from './dataRevision'
+import { normalizeRules } from '../algorithms/types'
+import type { SchedulingRules } from '../algorithms/types'
 import type { DutyStatus, DutySource } from './schema'
+import { sectionOrdinal } from '../utils/sectionOrder'
+
+/** 计算前一次性读取所有输入及其版本；Worker 执行期间不得重新给旧输入标记新版本。 */
+export async function readScheduleInputs() {
+  return db.transaction('r', [db.config, db.assistant, db.course, db.duty_schedule], async () => {
+    const [revision, rules, assistants, courses, duties, writeRevision] = await Promise.all([
+      getDataRevision(),
+      db.config.get('rules'),
+      db.assistant.orderBy('name').toArray(),
+      db.course.toArray(),
+      db.duty_schedule.toArray(),
+      db.config.get('scheduleWriteRevision'),
+    ])
+    return { revision, rules: normalizeRules(rules?.value as Partial<SchedulingRules> | undefined),
+      assistants, courses, duties, writeRevision: writeRevision?.value as number | undefined }
+  })
+}
 
 export interface SaveWeekInput {
   weekNo: number
@@ -27,6 +46,29 @@ export interface SaveWeekInput {
     locked?: boolean
     continuityExceptionReason?: string
   }>
+}
+
+/** 批次结构与定位先检查，避免同周重复替换造成静默覆盖；业务约束仍由生成入口独立评价。 */
+function validateSaveBatch(weeks: SaveWeekInput[], meta: { weekRange: [number, number]; mode: 'uniform' | 'perWeek' }) {
+  const [start, end] = meta.weekRange
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start ||
+    !['uniform', 'perWeek'].includes(meta.mode)) throw new Error('保存的排班周期或模式无效')
+  if (weeks.length === 0) throw new Error('没有需要保存的周次')
+  const seen = new Set<number>()
+  for (const week of weeks) {
+    if (!Number.isSafeInteger(week.weekNo) || week.weekNo < start || week.weekNo > end) {
+      throw new Error('保存周次超出声明的排班周期或格式无效')
+    }
+    if (seen.has(week.weekNo)) throw new Error(`保存请求包含重复周次：第${week.weekNo}周`)
+    seen.add(week.weekNo)
+    for (const row of week.rows) {
+      if (!Number.isInteger(row.dayOfWeek) || row.dayOfWeek < 1 || row.dayOfWeek > 7 ||
+        !/^c\d+$/.test(row.timeSlot) || sectionOrdinal(row.timeSlot.slice(1)) === null) {
+        throw new Error(`第${week.weekNo}周含无效的星期或节次`)
+      }
+      if (!Number.isSafeInteger(row.assistantId) || row.assistantId < 1) throw new Error('排班的助理编号无效')
+    }
+  }
 }
 
 /**
@@ -43,8 +85,16 @@ export async function saveFullCycle(
   const ts = now()
   const { revision } = await withDataRevision(
     expectedRevision,
-    [db.duty_schedule, db.operation_log],
+    [db.duty_schedule, db.operation_log, db.assistant],
     async () => {
+      validateSaveBatch(weeks, meta)
+      // 与删除/写入处于同一个事务，不能让已不存在的人员成为新排班的引用。
+      const assistantIds = new Set(await db.assistant.toCollection().primaryKeys())
+      for (const w of weeks) {
+        for (const row of w.rows) {
+          if (!assistantIds.has(row.assistantId)) throw new Error(`排班引用的助理 #${row.assistantId} 不存在，请重新生成方案`)
+        }
+      }
       for (const w of weeks) {
         await db.duty_schedule.where('weekNo').equals(w.weekNo).delete()
         await db.duty_schedule.bulkAdd(

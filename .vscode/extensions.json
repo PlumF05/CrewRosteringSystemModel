@@ -3,9 +3,6 @@
     "Vue.volar",
     "rust-lang.rust-analyzer",
     "tauri-apps.tauri-vscode",
-    "esbenp.prettier-vscode",
-    "dbaeumer.vscode-eslint",
-    "MS-CEINTL.vscode-language-pack-zh-hans",
-    "k--kato.intellij-idea-keybindings"
+    "esbenp.prettier-vscode"
   ]
 }

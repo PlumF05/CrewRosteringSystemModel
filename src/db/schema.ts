@@ -1,5 +1,5 @@
 /**
- * 数据表类型定义 —— 与 docs/ADR-002.md 第 5.2 节的字段定义一一对应。
+ * 当前数据表类型定义；早期选型及字段演进见 docs/ADR-002.md。
  *
  * 约定：
  * - id 均为 IndexedDB 自增主键（Dexie 的 ++id），新增时由调用方省略；
@@ -11,10 +11,10 @@
 /** 助理身份类型（字符串字面量联合类型 ≈ 枚举） */
 export type Identity = 'undergrad' | 'graduate'
 
-/** 排班来源：auto = 算法生成；manual = 手动调整（重新排班时保留） */
+/** 排班来源：auto = 算法生成；manual = 手动调整。重排是否保持由 locked 决定。 */
 export type DutySource = 'auto' | 'manual'
 
-/** 排班记录状态：normal = 正常；conflict = 违反约束（管理员强制保留时标记） */
+/** 兼容存储状态。当前手调不自动改标 conflict，实际冲突由独立评价器实时复算。 */
 export type DutyStatus = 'normal' | 'conflict'
 
 /** 助理信息表（ADR-002 5.2 assistant） */
@@ -89,9 +89,8 @@ export interface DutySchedule {
    */
   locked?: boolean
   /**
-   * 连续短段例外原因（S3）：手动短于 minConsecutiveSections 的段，
-   * 老师显式登记原因后仅豁免连续性（不豁免课程/人数/个人上限）。
-   * 非索引字段。
+   * 可选短段说明：手调可不填原因并保存；已填写的说明可供自动重排保留短段时
+   * 仅豁免连续性，不豁免课程/人数/个人上限。非索引字段。
    */
   continuityExceptionReason?: string
   createdAt: string
@@ -103,7 +102,7 @@ export interface RecoveryBackup {
   id?: number
   createdAt: string
   reason: string
-  /** 恢复前的完整业务数据（与备份文件同构） */
+  /** 恢复前的业务内容副本（不是带格式版本及摘要的外部备份文件） */
   payload: unknown
 }
 
@@ -122,7 +121,7 @@ export interface OperationLog {
   detail?: unknown
 }
 
-/** 排班快照（ADR-002 第四节：撤销/重做与重排对比的数据基础） */
+/** 命名排班快照，用于历史查看、对比、导出与受控恢复；撤销/重做另用操作日志。 */
 export interface ScheduleSnapshot {
   id?: number
   createdAt: string

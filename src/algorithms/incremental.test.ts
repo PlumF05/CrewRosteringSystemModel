@@ -55,6 +55,45 @@ function makeBaseline(input: Parameters<typeof scheduleAll>[0], patch: (r: Basel
 }
 
 describe('增量重排（FE-13）', () => {
+  it.each([[1.5, 2], [1, 2.5], [Number.NaN, 2], [1, Number.POSITIVE_INFINITY]])(
+    '目标周次必须为有限整数：%s~%s', (start, end) => {
+      const input = { rules: rules(), assistants: [A(1)], courses: [] }
+      expect(() => incrementalSchedule(input, [], { inputsUnchanged: false, targetWeeks: [start, end] }))
+        .toThrow('目标周次范围不合法')
+    },
+  )
+
+  it('锁定和来源分别处理：锁定自动行重排后仍然标记 auto', () => {
+    const input = { rules: rules({ weekEnd: 1 }), assistants: [A(1)], courses: [] }
+    const result = incrementalSchedule(input,
+      [{ weekNo: 1, dayOfWeek: 1, slotKey: 'c1', assistantId: 1, source: 'auto', locked: true }],
+      { inputsUnchanged: false })
+    expect(result.weeks[0].assignments.find((a) => a.dayOfWeek === 1 && a.slotKey === 'c1')?.source).toBe('auto')
+  })
+
+  it('已登记连续性例外的合法基准，输入不变时保持零改动', () => {
+    const input = { rules: rules({ weekEnd: 1, workdays: [1], minConsecutiveSections: 2,
+      workSections: [{ start: 1, end: 1, label: '临时补位' }] }), assistants: [A(1)], courses: [] }
+    const baseline = [{ weekNo: 1, dayOfWeek: 1, slotKey: 'c1', assistantId: 1,
+      source: 'manual' as const, locked: true, continuityExceptionReason: '审批后的短段' }]
+    const result = incrementalSchedule(input, baseline, { inputsUnchanged: true })
+    expect(result.zeroChange).toBe(true)
+    expect(result.diff).toEqual([])
+  })
+
+  it('人数上限收紧时先保留有效锁定项，让未锁定自动项让位', () => {
+    const input = { rules: rules({ weekEnd: 1, maxPerSlot: 1 }), assistants: [A(1), A(2)], courses: [] }
+    const baseline: BaselineRow[] = [
+      { weekNo: 1, dayOfWeek: 1, slotKey: 'c1', assistantId: 1, source: 'auto' },
+      { weekNo: 1, dayOfWeek: 1, slotKey: 'c1', assistantId: 2, source: 'manual', locked: true },
+    ]
+    const reversed = incrementalSchedule(input, [...baseline].reverse(), { inputsUnchanged: false })
+    expect(reversed.weeks[0].assignments).toContainEqual(expect.objectContaining({ dayOfWeek: 1, slotKey: 'c1', assistantId: 2 }))
+    const result = incrementalSchedule(input, baseline, { inputsUnchanged: false })
+    expect(result.weeks[0].assignments).toContainEqual(expect.objectContaining({ dayOfWeek: 1, slotKey: 'c1', assistantId: 2 }))
+    expect(result.rejectedKeeps.some((r) => r.assistantId === 2)).toBe(false)
+  })
+
   it('零改动：输入未变且基准合法 → 原样返回，diff 为空', () => {
     const input = { rules: rules(), assistants: [A(1), A(2)], courses: [] }
     const baseline = makeBaseline(input)

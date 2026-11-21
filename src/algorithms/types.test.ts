@@ -7,17 +7,29 @@
  *      歧义数据原样保留，由 rulesDataWarnings 标记"待核对"。
  */
 import { describe, expect, it } from 'vitest'
+import { scheduleAll } from './greedy'
 import {
   DEFAULT_RULES,
   normalizeRules,
   rulesDataWarnings,
   validateRules,
   type SchedulingRules,
+  type AssistantInput,
 } from './types'
 
 const R = (over: Partial<SchedulingRules>): SchedulingRules => ({ ...DEFAULT_RULES, ...over })
 
 describe('P06：严格规则校验', () => {
+  it.each([
+    { minSections: 1.5 }, { maxSections: 1.5 },
+    { minSections: Number.NaN }, { maxSections: Number.NaN },
+    { minSections: Number.POSITIVE_INFINITY }, { maxSections: Number.POSITIVE_INFINITY },
+  ])('生成入口拒绝非法个人节数覆盖 %o', (override) => {
+    const assistant: AssistantInput = { id: 1, name: '合成助理', identity: 'undergrad', ...override }
+    expect(() => scheduleAll({ rules: R({ weekEnd: 1 }), assistants: [assistant], courses: [] }))
+      .toThrow(/自定义.*整数/)
+  })
+
   it('默认规则通过', () => {
     expect(validateRules(DEFAULT_RULES)).toEqual([])
   })

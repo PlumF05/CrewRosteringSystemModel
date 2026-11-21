@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 430" role="img" aria-labelledby="title desc">
+  <title id="title">课表查询与打印入口操作示意</title>
+  <desc id="desc">在课程菜单中选择课表查询，再选择学生课程表，最后点击打印。不展示个人课程内容。</desc>
+  <rect width="960" height="430" rx="12" fill="#f2f5fc"/>
+  <path d="M12 0h936a12 12 0 0 1 12 12v56H0V12A12 12 0 0 1 12 0" fill="#2455d6"/>
+  <g font-family="Microsoft YaHei, sans-serif">
+    <text x="30" y="44" fill="#fff" font-size="26" font-weight="700">教务系统</text>
+    <text x="228" y="43" fill="#fff" font-size="23">课程</text>
+    <text x="708" y="42" fill="#e7edff" font-size="18">操作示意</text>
+    <rect x="24" y="92" width="262" height="312" rx="10" fill="#2455d6"/>
+    <rect x="42" y="126" width="224" height="62" rx="8" fill="#173fa7" stroke="#fff" stroke-width="2"/>
+    <circle cx="67" cy="157" r="17" fill="#fff"/>
+    <text x="61" y="164" fill="#2455d6" font-size="21" font-weight="700">1</text>
+    <text x="98" y="165" fill="#fff" font-size="24">课表查询</text>
+    <rect x="42" y="212" width="224" height="62" rx="8" fill="#fff"/>
+    <circle cx="67" cy="243" r="17" fill="#2455d6"/>
+    <text x="61" y="250" fill="#fff" font-size="21" font-weight="700">2</text>
+    <text x="98" y="251" fill="#2455d6" font-size="22" font-weight="700">学生课程表</text>
+    <rect x="308" y="92" width="628" height="312" rx="10" fill="#fff"/>
+    <text x="340" y="143" fill="#25324b" font-size="27" font-weight="700">课表查看</text>
+    <rect x="340" y="175" width="132" height="52" rx="7" fill="#2455d6"/>
+    <text x="382" y="209" fill="#fff" font-size="23">打印</text>
+    <circle cx="503" cy="201" r="18" fill="#2455d6"/>
+    <text x="497" y="208" fill="#fff" font-size="21" font-weight="700">3</text>
+    <text x="340" y="286" fill="#52627d" font-size="22">确认课表后，点击「打印」打开查看页。</text>
+    <text x="340" y="330" fill="#52627d" font-size="22">下一步：在查看页选择「导出 Excel」。</text>
+    <text x="44" y="374" fill="#dbe6ff" font-size="18">依次选择左侧两级菜单</text>
+  </g>
+</svg>

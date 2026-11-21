@@ -12,10 +12,13 @@
  *
  * expectedRevision 传 null 表示"强制写"（不需要乐观校验的内部维护操作）。
  */
-import type { Table } from 'dexie'
+import Dexie, { type Table } from 'dexie'
 import { db } from './database'
 
 export const DATA_REVISION_KEY = 'dataRevision'
+
+// 嵌套仓储调用共享底层 IDB 事务：一个业务动作只提交一次版本。
+const revisionScopes = new WeakMap<IDBTransaction, number>()
 
 /** 版本冲突：期望的版本不是当前版本（数据已被其他写入改变） */
 export class StaleDataError extends Error {
@@ -46,13 +49,23 @@ export async function withDataRevision<T>(
   fn: () => Promise<T>,
 ): Promise<{ result: T; revision: number }> {
   return db.transaction('rw', [db.config, ...tables], async () => {
-    const cur = await getDataRevision()
+    const transaction = Dexie.currentTransaction!.idbtrans
+    const parentRevision = revisionScopes.get(transaction)
+    const cur = parentRevision ?? await getDataRevision()
     if (expectedRevision !== null && expectedRevision !== cur) {
       throw new StaleDataError(expectedRevision, cur)
     }
-    const result = await fn()
-    const next = cur + 1
-    await db.config.put({ key: DATA_REVISION_KEY, value: next })
-    return { result, revision: next }
+    if (parentRevision !== undefined) {
+      return { result: await fn(), revision: cur + 1 }
+    }
+    revisionScopes.set(transaction, cur)
+    try {
+      const result = await fn()
+      const next = cur + 1
+      await db.config.put({ key: DATA_REVISION_KEY, value: next })
+      return { result, revision: next }
+    } finally {
+      revisionScopes.delete(transaction)
+    }
   })
 }

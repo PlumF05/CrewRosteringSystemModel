@@ -3,7 +3,7 @@
  *   ① 50 助理 × 17 周 × 5 天 × 8 节（默认 上午1~4/下午6~9）：生成 + 逐周改良 + 独立终态评价 总耗时 ≤ 5 秒
  *   ② 标准课表解析 ≤ 3 秒（仓库脱敏样例）
  * 固定 seed（可复现）；输出机器无关的计数与真实毫秒数，供 VERIFICATION 记录。
- * 运行：npx vite-node scripts/perf-bench.ts
+ * 运行：npm run bench
  */
 import { readFileSync, existsSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
@@ -75,6 +75,7 @@ console.log(`结果：${totalAssignments} 条安排 / 合法=${legal} / 缺口�
 
 // ---- ② 课表解析 ----
 const SAMPLE = resolve(here, '../samples/示例学生A.xlsx')
+let parsePassed = false
 if (existsSync(SAMPLE)) {
   const data = new Uint8Array(readFileSync(SAMPLE))
   // 预热一次（JIT/模块加载不计入口径）
@@ -82,11 +83,14 @@ if (existsSync(SAMPLE)) {
   const t3 = performance.now()
   const r = parseTimetableWorkbook(data)
   const tParse = performance.now() - t3
+  parsePassed = tParse <= 3000 && r.courses.length > 0
   console.log('\n=== ② 标准课表解析（脱敏样例 A.xlsx）===')
   console.log(`解析：${tParse.toFixed(0)} ms（口径 ≤ 3000 ms）→ ${tParse <= 3000 ? 'PASS' : 'FAIL'}（${r.courses.length} 门课）`)
 } else {
-  console.log('\n（样例缺失，跳过解析基准）')
+  console.error('\nFAIL：样例缺失，无法完成解析基准')
 }
 
 console.log(`\n机器：Node ${process.version}；seed=20261026（可复现）`)
-process.exit(total <= 5000 ? 0 : 1)
+if (!(total <= 5000 && legal && parsePassed)) {
+  throw new Error('性能基准未通过：必须同时满足排班耗时、方案合法性和样例解析检查')
+}

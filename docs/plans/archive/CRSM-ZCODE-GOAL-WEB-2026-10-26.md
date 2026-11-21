@@ -19,7 +19,7 @@ PS：修改内容
 
 1. `docs/plans/CRSM-FULLSTACK-OPTIMIZATION-PLAN.md`：完整范围、技术方案、数据/算法/事务设计、M0～M9、A01～A32 和完成标准。
 2. `docs/plans/CRSM-BASELINE-AUDIT-2026-10-26.md`：当前实现、原始需求对照、已复现问题和验证边界。
-3. `docs/plans/audit-baseline.mjs`、`audit-baseline-results.json`：旧算法的只读探针及合成输入结果。
+3. `docs/plans/archive/baseline-2026-10-26/`：旧算法的只读探针及合成输入结果，仅作历史证据。
 4. `GLOSSARY.md`、当前 README、`docs/SRS.md`、ADR、troubleshooting，以及实际源码和测试。
 5. 有必要时用 `git show a3053ba:docs/SRS.md` 和历史开发计划复核最早要求。
 

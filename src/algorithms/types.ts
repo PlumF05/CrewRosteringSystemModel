@@ -276,7 +276,7 @@ export function rulesDataWarnings(saved: Partial<SchedulingRules> | null | undef
 
 /**
  * 校验助理的个性化值班节数（2026-09-13 增补）：
- * 非负、上限至少为 1、最少不得大于最多；未单独设置的助理不校验（跟随全局）。
+ * 只能为整数、非负、上限至少为 1、最少不得大于最多；未单独设置的助理不校验（跟随全局）。
  */
 export function validateAssistantOverrides(
   assistants: Array<Pick<AssistantInput, 'id' | 'name' | 'minSections' | 'maxSections'>>,
@@ -284,12 +284,12 @@ export function validateAssistantOverrides(
   const issues: RuleIssue[] = []
   for (const a of assistants) {
     const label = a.name ? `助理「${a.name}」` : `助理 #${a.id}`
-    const hasMin = typeof a.minSections === 'number'
-    const hasMax = typeof a.maxSections === 'number'
-    if (hasMin && (a.minSections as number) < 0)
-      issues.push({ field: 'assistant', message: `${label}的自定义最少值班节数不能为负` })
-    if (hasMax && (a.maxSections as number) < 1)
-      issues.push({ field: 'assistant', message: `${label}的自定义最多值班节数至少为 1` })
+    const hasMin = a.minSections !== undefined
+    const hasMax = a.maxSections !== undefined
+    if (hasMin && (!Number.isInteger(a.minSections) || (a.minSections as number) < 0))
+      issues.push({ field: 'assistant', message: `${label}的自定义最少值班节数必须是不小于 0 的整数` })
+    if (hasMax && (!Number.isInteger(a.maxSections) || (a.maxSections as number) < 1))
+      issues.push({ field: 'assistant', message: `${label}的自定义最多值班节数必须是不小于 1 的整数` })
     if (hasMin && hasMax && (a.minSections as number) > (a.maxSections as number))
       issues.push({ field: 'assistant', message: `${label}的最少值班节数不能大于最多值班节数` })
   }
@@ -389,6 +389,8 @@ export interface KeepEntry {
    * 以优先保持稳定——其来源应仍记为 auto，而非手动。缺省 = manual。
    */
   source?: 'auto' | 'manual'
+  /** 已登记的手动短段例外；重排和独立评价必须保留同一理由。 */
+  continuityExceptionReason?: string
 }
 
 /** 被拒绝的保留项：entry 原样 + 人可读原因（P01/P02/P04：拒绝必须给明细，不静默丢弃） */

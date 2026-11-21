@@ -77,6 +77,14 @@ d('FE-05：混合批次逐项结果', () => {
   })
 
   it('逐项结果携带归属与课程数（可核对）', async () => {
+    await db.config.put({
+      key: 'templates',
+      value: {
+        activeImportId: 'legacy',
+        imports: [{ id: 'legacy', kind: 'import', mapping: { headerAnchor: '旧版自定义表头' } }],
+        exports: [],
+      },
+    })
     const results = await importTimetableBatch([{ fileName: 'B.xlsx', data: load('示例学生B.xlsx') }])
     expect(results[0].studentNo).toBe('2026000002')
     expect(results[0].courseCount).toBe(48)

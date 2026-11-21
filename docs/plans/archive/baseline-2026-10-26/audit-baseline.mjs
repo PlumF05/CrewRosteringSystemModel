@@ -1,6 +1,8 @@
 /**
  * Read-only probes for the legacy TypeScript scheduling implementation.
- * Run from an installed checkout: node docs/plans/audit-baseline.mjs
+ * Archived probe for the 2026-10-26 baseline, not a test of the current implementation.
+ * Run only against the matching legacy source checkout.
+ * Archived location: docs/plans/archive/baseline-2026-10-26/audit-baseline.mjs
  * No production data, database, workbook, or application source is modified.
  * Exit code 0 means the probes executed, not that every observation is correct.
  * The JSON deliberately records defects rather than asserting defects as desired behavior.
@@ -10,7 +12,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 function compile(relativePath, replacements = {}) {
   let js = ts.transpileModule(readFileSync(resolve(root, relativePath), 'utf8'), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },

@@ -78,7 +78,7 @@ function checkInvariants(input: ScheduleInput, out: ReturnType<typeof scheduleOn
     const k = `${a.dayOfWeek}|${a.slotKey}`
     counts.set(k, (counts.get(k) ?? 0) + 1)
   }
-  for (const [k, c] of counts) {
+  for (const c of counts.values()) {
     expect(c).toBeLessThanOrEqual(input.rules.maxPerSlot)
   }
   for (const s of out.summaries) {

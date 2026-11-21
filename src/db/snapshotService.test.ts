@@ -3,12 +3,13 @@
  * 覆盖：自包含创建（规则+人员显示信息）、逐周对比、受控恢复（合法替换+撤销链重置）、
  * 缺人/课程冲突阻止恢复且数据不动。
  */
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
 import { db } from './database'
 import { assistantRepo, configRepo, courseRepo, dutyScheduleRepo } from './repositories'
 import { addManualAssignment } from './manualAdjustService'
-import { buildSnapshotExportBuffer, createNamedSnapshot, deleteSnapshot, listSnapshots, restoreSnapshot, snapshotDiff } from './snapshotService'
+import { createNamedSnapshot, deleteSnapshot, listSnapshots, restoreSnapshot, snapshotDiff } from './snapshotService'
+import { buildSnapshotExportBuffer } from '../utils/snapshotExport'
 import { getDataRevision } from './dataRevision'
 import { DEFAULT_RULES, type SchedulingRules } from '../algorithms/types'
 
@@ -27,6 +28,39 @@ beforeEach(async () => {
 })
 
 describe('命名快照（FE-16）', () => {
+  it('恢复必须服从当前人数上限，不能用快照的旧规则放行', async () => {
+    await configRepo.set('rules', rules({ maxPerSlot: 2 }))
+    for (const studentNo of ['AUDIT-S1', 'AUDIT-S2']) {
+      const assistantId = await assistantRepo.add({ studentNo, name: studentNo, identity: 'undergrad', timetableStatus: 'confirmed_empty' })
+      await dutyScheduleRepo.add({ weekNo: 1, dayOfWeek: 1, timeSlot: 'c1', assistantId })
+    }
+    const id = await createNamedSnapshot('旧规则允许两人')
+    await configRepo.set('rules', rules({ maxPerSlot: 1 }))
+    await dutyScheduleRepo.clearWeek(1)
+    const revision = await getDataRevision()
+    const result = await restoreSnapshot(id, revision)
+    expect(result.problems.length).toBeGreaterThan(0)
+    expect(await db.duty_schedule.count()).toBe(0)
+    expect(await getDataRevision()).toBe(revision)
+  })
+
+  it('创建快照的日志失败，快照变动必须一起回滚', async () => {
+    const addLog = vi.spyOn(db.operation_log, 'add').mockRejectedValueOnce(new Error('注入：快照日志失败'))
+    try {
+      await expect(createNamedSnapshot('不完整创建')).rejects.toThrow('日志失败')
+      expect(await db.schedule_snapshot.count()).toBe(0)
+    } finally { addLog.mockRestore() }
+  })
+
+  it('删除快照的日志失败，快照必须保留', async () => {
+    const id = await createNamedSnapshot('应保留')
+    const deleteLog = vi.spyOn(db.operation_log, 'add').mockRejectedValueOnce(new Error('注入：快照日志失败'))
+    try {
+      await expect(deleteSnapshot(id)).rejects.toThrow('日志失败')
+      expect(await db.schedule_snapshot.get(id)).toBeDefined()
+    } finally { deleteLog.mockRestore() }
+  })
+
   it('创建：跨表一致快照，meta 含规则与人员显示信息', async () => {
     await configRepo.set('rules', rules())
     const a1 = await assistantRepo.add({ name: '示例学生A', studentNo: '1', identity: 'undergrad' })
@@ -118,6 +152,10 @@ describe('命名快照（FE-16）', () => {
 })
 
 describe('快照导出（FE-18：固定信息）', () => {
+  it('空快照导出给出可读原因', () => {
+    expect(() => buildSnapshotExportBuffer({ label: '空快照', createdAt: '2026-10-28T00:00:00.000Z', data: [] }))
+      .toThrow('没有排班记录')
+  })
   it('使用快照固定姓名（人员已删除仍显示原名）且不含电话；周 sheet 正确', async () => {
     const a1 = await assistantRepo.add({ name: '示例学生A', studentNo: '1', identity: 'undergrad' })
     const a2 = await assistantRepo.add({ name: '示例学生B', studentNo: '2', identity: 'undergrad' })

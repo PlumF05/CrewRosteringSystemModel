@@ -7,9 +7,8 @@
  * 算法输出写库时同样逐字段构造，杜绝响应式 Proxy 跨界。
  * F08 预留：手动调整记录（source=manual）作为 keep 传给算法保留。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { QuestionFilled } from '@element-plus/icons-vue'
-import { assistantRepo, configRepo, courseRepo, dutyScheduleRepo } from '../db/repositories'
 import type { DutySchedule } from '../db/schema'
 import {
   normalizeRules,
@@ -17,21 +16,22 @@ import {
   type WeeklySchedule,
 } from '../algorithms/types'
 import { isSchedulableStatus, timetableStatusOf } from '../algorithms/timetableStatus'
-import { saveFullCycle } from '../db/scheduleService'
+import { readScheduleInputs, saveFullCycle } from '../db/scheduleService'
 import { StaleDataError, getDataRevision } from '../db/dataRevision'
 import { incrementalSchedule, type DiffEntry } from '../algorithms/incremental'
 import { ScheduleWorkerClient } from '../workers/scheduleClient'
 import type { ScheduleJobResult } from '../workers/scheduleJob'
-import { getActiveExportTemplate } from '../templates/templateService'
 import ManualAdjustDialog from '../components/ManualAdjustDialog.vue'
 import ScheduleSnapshotsCard from '../components/ScheduleSnapshotsCard.vue'
 import { getAdjustHistory, undoRedoAdjust, type AdjustHistory } from '../db/manualAdjustService'
-import { buildScheduleFileBuffer, buildMultiWeekFileBuffer, exportScheduleFile, scheduleFileName, type ExportInput } from '../utils/scheduleExport'
+import type { ExportInput } from '../utils/scheduleExport'
 import { isTauri, saveXlsx } from '../utils/fileAccess'
 import { diffWeekSchedule } from '../utils/scheduleDiff'
+import { buildSaveWeeks } from '../utils/scheduleSave'
 import {
   collectGridDays,
   collectGridKeys,
+  collectGridWeeks,
   DAY_LABELS as GRID_DAY_LABELS,
   type GridKey,
 } from '../utils/scheduleGrid'
@@ -55,6 +55,7 @@ const zeroChange = ref(false)
 
 /** S4 Worker 客户端与进度（FE-15）：Worker 只计算不写库；取消/超时零改动 */
 const scheduleClient = new ScheduleWorkerClient()
+onUnmounted(() => scheduleClient.cancel())
 const progressPercent = ref(0)
 const progressMsg = ref('')
 function cancelGenerate() {
@@ -66,10 +67,11 @@ const exportingMulti = ref(false)
 async function doExportMultiWeek() {
   exportingMulti.value = true
   try {
-    const activeExport = await getActiveExportTemplate()
+    const snapshot = await readScheduleInputs()
+    const exportRules = snapshot.rules
     const weeks: Array<{ weekNo: number; rows: Array<{ dayOfWeek: number; timeSlot: string; assistantId: number }> }> = []
-    for (let w = rules.value.weekStart; w <= rules.value.weekEnd; w++) {
-      const rows = (await dutyScheduleRepo.listByWeek(w)).map((r) => ({
+    for (let w = exportRules.weekStart; w <= exportRules.weekEnd; w++) {
+      const rows = snapshot.duties.filter((r) => r.weekNo === w).map((r) => ({
         dayOfWeek: r.dayOfWeek,
         timeSlot: r.timeSlot,
         assistantId: r.assistantId,
@@ -83,15 +85,15 @@ async function doExportMultiWeek() {
     const y = new Date()
     const stamp = `${y.getFullYear()}${String(y.getMonth() + 1).padStart(2, '0')}${String(y.getDate()).padStart(2, '0')}`
     const fileName = `排班表-第${weeks[0].weekNo}-${weeks[weeks.length - 1].weekNo}周-${stamp}.xlsx`
+    const { buildMultiWeekFileBuffer } = await import('../utils/scheduleExport')
     const buffer = buildMultiWeekFileBuffer(
       {
-        rules: JSON.parse(JSON.stringify(rules.value)),
-        nameById: nameById.value,
-        phoneById: phoneById.value,
+        rules: exportRules,
+        nameById: new Map(snapshot.assistants.map((a) => [a.id!, a.name])),
+        phoneById: new Map(snapshot.assistants.map((a) => [a.id!, a.phone ?? ''])),
         includePhone: exportIncludePhone.value,
       },
       weeks,
-      activeExport.style,
     )
     const saved = await saveXlsx(fileName, buffer)
     if (saved) {
@@ -123,7 +125,8 @@ async function undoRedo(direction: 'undo' | 'redo') {
   undoingRedoing.value = true
   try {
     const r = await undoRedoAdjust(direction, await getDataRevision())
-    if (r) ElMessage.success(`${direction === 'undo' ? '已撤销' : '已重做'}：${r.label}`)
+    if (r?.warnings.length) ElMessage.warning(`${direction === 'undo' ? '已撤销' : '已重做'}；冲突提示：${r.warnings.map(v => v.message).join('；')}`)
+    else if (r) ElMessage.success(`${direction === 'undo' ? '已撤销' : '已重做'}：${r.label}`)
     else ElMessage.info('没有可' + (direction === 'undo' ? '撤销' : '重做') + '的调整（部分历史可能已被重排覆盖并跳过）')
   } catch (err) {
     if (err instanceof StaleDataError) {
@@ -163,17 +166,14 @@ const generating = ref(false)
 const exporting = ref(false)
 /** 当前查看周已落库的排班 */
 const storedRows = ref<DutySchedule[]>([])
+const allStoredRows = ref<DutySchedule[]>([])
 const nameById = ref<Map<number, string>>(new Map())
 /** 2026-09-13 修订：导出只携带"电话"这一项个人信息，故只维护电话映射 */
 const phoneById = ref<Map<number, string>>(new Map())
 /** 生成方案那一刻的"重排前"数据（按周快照，供 F08 差异对比） */
 const beforeRowsMap = ref<Map<number, DutySchedule[]>>(new Map())
 
-const weekOptions = computed(() => {
-  const arr: number[] = []
-  for (let w = rules.value.weekStart; w <= rules.value.weekEnd; w++) arr.push(w)
-  return arr
-})
+const weekOptions = computed(() => collectGridWeeks(rules.value, allStoredRows.value))
 
 
 /** 当前预览选中的周方案 */
@@ -182,19 +182,25 @@ const currentPreview = computed(() =>
 )
 
 onMounted(async () => {
-  const saved = await configRepo.get<SchedulingRules>('rules')
-  rules.value = normalizeRules(saved)
-  weekNo.value = rules.value.weekStart
-  const assistants = await assistantRepo.list()
-  nameById.value = new Map(assistants.map((a) => [a.id!, a.name]))
-  phoneById.value = new Map(assistants.map((a) => [a.id!, a.phone ?? '']))
-  await loadWeek()
+  await loadWeek(true)
+  targetWeekStart.value = rules.value.weekStart
+  targetWeekEnd.value = rules.value.weekEnd
   // S3：刷新后验证编辑链并恢复撤销/重做按钮（失效条目在实际操作时自动跳过）
   await loadAdjustHistory()
 })
 
-async function loadWeek() {
-  storedRows.value = await dutyScheduleRepo.listByWeek(weekNo.value)
+let weekLoadSequence = 0
+async function loadWeek(initial = false) {
+  const sequence = ++weekLoadSequence
+  const requestedWeek = weekNo.value
+  const snapshot = await readScheduleInputs()
+  if (sequence !== weekLoadSequence) return
+  rules.value = snapshot.rules
+  allStoredRows.value = snapshot.duties
+  nameById.value = new Map(snapshot.assistants.map((a) => [a.id!, a.name]))
+  phoneById.value = new Map(snapshot.assistants.map((a) => [a.id!, a.phone ?? '']))
+  weekNo.value = initial || !weekOptions.value.includes(requestedWeek) ? rules.value.weekStart : requestedWeek
+  storedRows.value = snapshot.duties.filter((r) => r.weekNo === weekNo.value)
 }
 
 /**
@@ -213,15 +219,21 @@ async function onWeekChange() {
   }
 }
 
-  async function generate() {
+async function generate() {
+  if (generating.value) return
   generating.value = true
+  previews.value = []
   try {
-    const rows = await assistantRepo.list()
+    const input = await readScheduleInputs()
+    const rows = input.assistants
+    rules.value = input.rules
+    nameById.value = new Map(rows.map((a) => [a.id!, a.name]))
+    phoneById.value = new Map(rows.map((a) => [a.id!, a.phone ?? '']))
     if (rows.length === 0) {
       ElMessage.error('请先在"助理管理"中添加助理')
       return
     }
-    const courses = (await courseRepo.all()).map((c) => ({
+    const courses = input.courses.map((c) => ({
       assistantId: c.assistantId,
       kind: c.kind ?? (c.note ? 'experiment' : 'theory'),
       dayOfWeek: c.dayOfWeek,
@@ -261,7 +273,7 @@ async function onWeekChange() {
     // F08：快照"重排前"数据（逐周读库），供差异对比
     beforeRowsMap.value = new Map()
     for (let w = rules.value.weekStart; w <= rules.value.weekEnd; w++) {
-      beforeRowsMap.value.set(w, await dutyScheduleRepo.listByWeek(w))
+      beforeRowsMap.value.set(w, input.duties.filter((r) => r.weekNo === w))
     }
 
     // ---- S4：全量 / 增量 两种重排模式（FE-13），全量经 Web Worker（FE-15） ----
@@ -282,15 +294,14 @@ async function onWeekChange() {
           assistantId: r.assistantId,
           source: r.source,
           locked: r.locked,
+          continuityExceptionReason: r.continuityExceptionReason,
         }))
       // 零改动判定：写入后无任何业务写入（版本未前进）
-      const cur = await getDataRevision()
-      const writeRev = await configRepo.get<number>('scheduleWriteRevision')
       const result = incrementalSchedule(
         { rules: pureRules, assistants, courses },
         baseline,
         {
-          inputsUnchanged: writeRev !== undefined && cur === writeRev,
+          inputsUnchanged: input.writeRevision !== undefined && input.revision === input.writeRevision,
           targetWeeks: [targetWeekStart.value, targetWeekEnd.value],
         },
       )
@@ -317,6 +328,8 @@ async function onWeekChange() {
           dayOfWeek: r.dayOfWeek,
           slotKey: r.timeSlot,
           assistantId: r.assistantId,
+          source: r.source,
+          continuityExceptionReason: r.continuityExceptionReason,
         }))
       // S4（FE-15）：生成 + 局部改良 + 独立校验全部在 Web Worker 执行——
       // 主线程只收进度与结果；取消/超时（默认 30s）终止计算，当前排班零改动。
@@ -356,7 +369,7 @@ async function onWeekChange() {
     }
     previewWeek.value = previews.value[0]?.weekNo
     // 记录预览所基于的业务版本：写入时若版本已前进（期间有导入/保存/手调）则拒绝
-    previewedRevision.value = await getDataRevision()
+    previewedRevision.value = input.revision
     // P01/P02/P04 的用户反馈面：被拒绝的保留项逐条给出原因，不静默丢弃
     const rejected = rejectedAll.map((k) => `第${k.weekNo ?? '?'}周 星期${k.dayOfWeek} ${k.slotKey}：${k.reason}`)
     if (rejected.length > 0) {
@@ -413,29 +426,32 @@ const exportIncludePhone = ref(true)
 /** 导出当前查看周的排班表（联系电话默认自动填充）。
  *  Tauri 桌面端：弹系统「另存为」对话框写入所选路径；浏览器：回退为直接下载。 */
 async function doExport() {
-  if (storedRows.value.length === 0) {
-    ElMessage.error(`第 ${weekNo.value} 周暂无排班记录，无法导出`)
-    return
-  }
+  const selectedWeek = weekNo.value
+  const includePhone = exportIncludePhone.value
   exporting.value = true
   try {
-    const fileName = scheduleFileName(weekNo.value)
-    // S5/FE-17：版式来自启用中的导出模板（学院默认版 / 简洁打印版 / 自定义）
-    const activeExport = await getActiveExportTemplate()
+    const snapshot = await readScheduleInputs()
+    const rows = snapshot.duties.filter((r) => r.weekNo === selectedWeek)
+    if (rows.length === 0) {
+      ElMessage.error(`第 ${selectedWeek} 周暂无排班记录，无法导出`)
+      return
+    }
+    const { buildScheduleFileBuffer, exportScheduleFile, scheduleFileName } = await import('../utils/scheduleExport')
+    const fileName = scheduleFileName(selectedWeek)
     const input: ExportInput = {
-      weekNo: weekNo.value,
-      rules: JSON.parse(JSON.stringify(rules.value)),
-      rows: storedRows.value.map((r) => ({
+      weekNo: selectedWeek,
+      rules: snapshot.rules,
+      rows: rows.map((r) => ({
         dayOfWeek: r.dayOfWeek,
         timeSlot: r.timeSlot,
         assistantId: r.assistantId,
       })),
-      nameById: nameById.value,
-      phoneById: phoneById.value,
-      includePhone: exportIncludePhone.value,
+      nameById: new Map(snapshot.assistants.map((a) => [a.id!, a.name])),
+      phoneById: new Map(snapshot.assistants.map((a) => [a.id!, a.phone ?? ''])),
+      includePhone,
     }
     // Tauri：系统"另存为"对话框；用户取消（false）时静默结束
-    const saved = await saveXlsx(fileName, buildScheduleFileBuffer(input, activeExport.style))
+    const saved = await saveXlsx(fileName, buildScheduleFileBuffer(input))
     if (saved) {
       ElMessage.success(
         exportIncludePhone.value
@@ -446,7 +462,7 @@ async function doExport() {
     }
     if (isTauri) return
     // 浏览器回退：直接触发下载
-    exportScheduleFile(input, fileName, activeExport.style)
+    exportScheduleFile(input, fileName)
     ElMessage.success(
       exportIncludePhone.value
         ? `已生成 ${fileName}（排班表已填入值班人联系电话，不含学号/QQ）`
@@ -468,30 +484,7 @@ async function write() {
     // 期间发生过导入/保存/手调（版本前进）则拒绝写入，避免旧预览覆盖新数据。
     // S3：被保留的安排从重排前的行携带 locked / 短段例外原因，写入不丢失。
     await saveFullCycle(
-      previews.value.map((w) => {
-        const beforeByKey = new Map(
-          (beforeRowsMap.value.get(w.weekNo) ?? []).map((r) => [
-            `${r.dayOfWeek}|${r.timeSlot}|${r.assistantId}`,
-            r,
-          ]),
-        )
-        return {
-          weekNo: w.weekNo,
-          rows: w.assignments.map((a) => {
-            const prev = beforeByKey.get(`${a.dayOfWeek}|${a.slotKey}|${a.assistantId}`)
-            return {
-              dayOfWeek: a.dayOfWeek,
-              timeSlot: a.slotKey,
-              assistantId: a.assistantId,
-              source: a.source,
-              ...(prev?.locked !== undefined ? { locked: prev.locked } : {}),
-              ...(prev?.continuityExceptionReason
-                ? { continuityExceptionReason: prev.continuityExceptionReason }
-                : {}),
-            }
-          }),
-        }
-      }),
+      buildSaveWeeks(previews.value, beforeRowsMap.value, rules.value),
       previewedRevision.value,
       {
         weekRange: [rules.value.weekStart, rules.value.weekEnd],
@@ -825,8 +818,8 @@ const storedGrid = computed(() => buildGrid(storedGridKeys.value, storedGridDays
         </el-tooltip>
       </span>
     </template>
-    <el-empty v-if="storedRows.length === 0" description="本周暂无排班记录" :image-size="60" />
-    <el-table v-else :data="storedGrid" border size="small">
+    <el-empty v-if="storedRows.length === 0" description="本周暂无排班记录，点击下方空班次可手动安排" :image-size="60" />
+    <el-table :data="storedGrid" border size="small">
       <el-table-column prop="label" label="时段（按节次）" width="180" fixed="left" />
       <el-table-column v-for="d in storedGridDays" :key="d" :label="GRID_DAY_LABELS[d]" min-width="110">
         <template #default="{ row }">

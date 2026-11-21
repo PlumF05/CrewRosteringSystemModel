@@ -5,7 +5,7 @@
  * Worker 内核与主线程回退路径共用同一实现，可在 Vitest 里直接测试。
  * Worker 只做计算与进度上报，**永不写业务数据库**（计划红线）。
  */
-import { evaluateAllWeeks } from '../algorithms/evaluate'
+import { acceptedKeepLocks, evaluateAllWeeks, keepContinuityExceptions } from '../algorithms/evaluate'
 import { scheduleAll } from '../algorithms/greedy'
 import { improveWeek } from '../algorithms/improve'
 import type { BaseScheduleInput, KeepEntry, WeeklySchedule } from '../algorithms/types'
@@ -16,7 +16,7 @@ export interface ScheduleJobInput {
   assistants: BaseScheduleInput['assistants']
   courses: BaseScheduleInput['courses']
   keep?: KeepEntry[]
-  /** 是否逐周做有界局部改良（默认 true） */
+  /** 是否做有界局部改良（默认 true；各周相同模式只优化模板） */
   improve?: boolean
 }
 
@@ -48,24 +48,51 @@ export function runScheduleJob(
   onProgress({ percent: 5, message: '正在生成基线方案…', stage: { stage: 'generating', detail: '贪心主分配' } })
   const base = { rules: input.rules, assistants: input.assistants, courses: input.courses, keep: input.keep }
   const raw = scheduleAll(base)
+  // 各周相同模式只接受起始周模板的保留项；随后按模板语义复制到每一周。
+  // 其他周的旧 keep 已被生成器明确拒绝，不能再用它们推导锁定或例外。
+  const templateKeep = (input.keep ?? []).filter((k) => k.weekNo === undefined || k.weekNo === input.rules.weekStart)
+  const keepForWeek = (weekNo: number) => input.rules.uniformMode
+    ? templateKeep.map((k) => ({ ...k, weekNo }))
+    : input.keep
+  // 独立校验对照优化前的保留项，不能用优化后的结果反推约束。
+  const locksByWeek = new Map(raw.map((w) => [w.weekNo, acceptedKeepLocks(keepForWeek(w.weekNo), w)]))
 
   let weeks = raw
   if (input.improve !== false) {
-    const total = raw.length || 1
-    weeks = raw.map((w, i) => {
-      const r = improveWeek(base, w)
+    if (input.rules.uniformMode) {
+      // 统一方案只能优化一次。逐周优化会因保留项所属周不同而产生不同的方案。
+      const template = improveWeek(base, raw[0]).week
+      weeks = raw.map((w) => ({
+        ...template,
+        weekNo: w.weekNo,
+        assignments: template.assignments.map((a) => ({ ...a })),
+        summaries: template.summaries.map((s) => ({ ...s })),
+        unmetSlots: template.unmetSlots.map((s) => ({ ...s })),
+        rejectedKeeps: template.rejectedKeeps.map((k) => ({ ...k })),
+      }))
       onProgress({
-        percent: 10 + Math.floor(((i + 1) / total) * 70),
-        message: `正在优化第 ${w.weekNo} 周方案…`,
-        stage: { stage: 'improving', detail: `第 ${w.weekNo} 周`, weekNo: w.weekNo },
+        percent: 80,
+        message: '统一方案优化完成，已复制至全部周次…',
+        stage: { stage: 'improving', detail: '统一方案', weekNo: template.weekNo },
       })
-      return r.week
-    })
+    } else {
+      const total = raw.length || 1
+      weeks = raw.map((w, i) => {
+        const r = improveWeek(base, w)
+        onProgress({
+          percent: 10 + Math.floor(((i + 1) / total) * 70),
+          message: `正在优化第 ${w.weekNo} 周方案…`,
+          stage: { stage: 'improving', detail: `第 ${w.weekNo} 周`, weekNo: w.weekNo },
+        })
+        return r.week
+      })
+    }
   }
 
   onProgress({ percent: 90, message: '正在独立校验最终方案…', stage: { stage: 'evaluating', detail: '终态评价' } })
   const { legal, reports } = evaluateAllWeeks(
-    weeks.map((w) => ({ ...base, weekNo: w.weekNo, assignments: w.assignments })),
+    weeks.map((w) => ({ ...base, weekNo: w.weekNo, assignments: w.assignments,
+      locks: locksByWeek.get(w.weekNo), continuityExceptions: keepContinuityExceptions(keepForWeek(w.weekNo), w.weekNo) })),
   )
 
   return { weeks, reports, legal, elapsedMs: performance.now() - t0 }

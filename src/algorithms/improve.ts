@@ -12,7 +12,7 @@
  * 有界性：操作尝试次数与总耗时双预算；确定性（固定遍历顺序 + seed 参与平手扰动），
  * 同输入同 seed 同预算结果稳定；触发时间预算时如实记录实际步数与结束原因。
  */
-import { evaluateSchedule, type EvaluationReport } from './evaluate'
+import { acceptedKeepLocks, evaluateSchedule, keepContinuityExceptions, type EvaluationReport } from './evaluate'
 import type {
   Assignment,
   AssistantInput,
@@ -117,6 +117,8 @@ export function improveWeek(
   const { rules, assistants, courses } = input
   const rng = makeRng(opts.seed)
   const t0 = performance.now()
+  const locks = acceptedKeepLocks(input.keep, week)
+  const continuityExceptions = keepContinuityExceptions(input.keep, week.weekNo)
 
   const evaluate = (assignments: Assignment[]): EvaluationReport =>
     evaluateSchedule({
@@ -125,8 +127,8 @@ export function improveWeek(
       courses,
       weekNo: week.weekNo,
       assignments,
-      locks: [],
-      continuityExceptions: [],
+      locks,
+      continuityExceptions,
     })
 
   let assignments: Assignment[] = week.assignments.map((a) => ({ ...a }))
@@ -155,6 +157,7 @@ export function improveWeek(
     const s = scoreOf(rules, assistants, rep)
     if (!better(s, score)) return false
     assignments = candidate
+    report = rep
     score = s
     applied++
     return true
@@ -205,13 +208,13 @@ export function improveWeek(
     let changedInPass = false
 
     // ①+② 缺员/空白天补位：按（缺口大→小的稳定序）遍历时段
-    const unmetNow = evaluate(assignments).gaps.filter((g) => g.type === 'slot-understaffed')
+    const unmetNow = report.gaps.filter((g) => g.type === 'slot-understaffed')
     const targets: Array<{ day: number; slot: string; pri: number }> = []
     for (const g of unmetNow) {
       targets.push({ day: g.dayOfWeek!, slot: g.slotKey!, pri: 1 })
     }
     if (rules.balanceDaily) {
-      const emptyDays = evaluate(assignments).metrics.emptyDays
+      const emptyDays = report.metrics.emptyDays
       for (const d of emptyDays) {
         for (const s of allSlots.filter((x) => x.day === d)) {
           targets.push({ day: d, slot: s.slot, pri: 0 }) // 空白天优先级最高
@@ -278,17 +281,20 @@ export function improveWeek(
   }
 
   // 汇总为 WeeklySchedule（缺口清单与工时摘要按最终结果复算）
-  const finalReport = evaluate(assignments)
+  const finalReport = report
   const unmetSlots: UnmetSlot[] = finalReport.gaps
     .filter((g) => g.type === 'slot-understaffed')
-    .map((g) => ({
-      dayOfWeek: g.dayOfWeek!,
-      slotKey: g.slotKey!,
-      short: Number(/缺 (\d+)/.exec(g.evidence ?? '')?.[1] ?? rules.minPerSlot),
-      required: rules.minPerSlot,
-      actual: 0,
-      reason: g.message,
-    }))
+    .map((g) => {
+      const short = Number(/缺 (\d+)/.exec(g.evidence ?? '')?.[1] ?? rules.minPerSlot)
+      return {
+        dayOfWeek: g.dayOfWeek!,
+        slotKey: g.slotKey!,
+        short,
+        required: rules.minPerSlot,
+        actual: rules.minPerSlot - short,
+        reason: g.message,
+      }
+    })
   const summaries = assistants
     .map((a) => {
       const secs = finalReport.metrics.sectionsByAssistant.get(a.id) ?? 0

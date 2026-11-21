@@ -28,6 +28,15 @@ const rules = (over: Partial<SchedulingRules> = {}): SchedulingRules => ({
 })
 
 describe('有界局部改良（FE-14）', () => {
+  it('缺口报告实际人数与最终方案一致', () => {
+    const input = { rules: rules({ weekEnd: 1, workdays: [1], minPerSlot: 2, maxPerSlot: 2,
+      minSectionsPerAssistant: 0, maxSectionsPerAssistant: 1,
+      workSections: [{ start: 1, end: 1, label: '上午' }] }),
+      assistants: [{ id: 1, name: '唯一助理', identity: 'undergrad' as const }], courses: [] }
+    const result = improveWeek(input, scheduleAll(input)[0])
+    expect(result.week.unmetSlots[0]).toMatchObject({ required: 2, actual: 1, short: 1 })
+  })
+
   it('不劣于基线：分数字典序 ≤ 基线，且终态合法', () => {
     const r = rules()
     const input = {

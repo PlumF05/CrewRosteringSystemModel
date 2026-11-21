@@ -18,9 +18,13 @@ jobs:
           cache: npm
       - name: 安装依赖
         run: npm ci
+      - name: 发布检查脚本回归
+        run: npm run test:repo
+      - name: 仓库与脱敏样例检查
+        run: npm run check:repo
       - name: 单元测试（Vitest + fake-indexeddb）
         run: npm test
       - name: 类型检查与构建（vue-tsc + vite build）
         run: npm run build
       - name: 性能基准（50 人 × 17 周口径回归）
-        run: npx vite-node scripts/perf-bench.ts
+        run: npm run bench

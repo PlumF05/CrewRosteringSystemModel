@@ -18,6 +18,8 @@ export type MinimalWorker = {
   postMessage: (msg: unknown) => void
   terminate: () => void
   addEventListener: (type: 'message', cb: (e: { data: WorkerOutMessage }) => void) => void
+  onerror?: ((event: { message?: string }) => void) | null
+  onmessageerror?: (() => void) | null
 }
 
 export type WorkerFactory = () => MinimalWorker | null
@@ -48,7 +50,7 @@ export class ScheduleWorkerClient {
   constructor(private options: ScheduleClientOptions = {}) {}
 
   get isBusy(): boolean {
-    return this.worker !== null
+    return this.currentFinish !== null
   }
 
   /**
@@ -64,7 +66,7 @@ export class ScheduleWorkerClient {
       onError?: (message: string) => void
     } = {},
   ): void {
-    if (this.worker !== null) throw new Error('已有排班任务在运行（请先取消）')
+    if (this.isBusy) throw new Error('已有排班任务在运行（请先取消）')
     this.cancelled = false
     const jobId = ++this.jobId
     const factory = this.options.createWorker ?? defaultWorkerFactory
@@ -73,6 +75,7 @@ export class ScheduleWorkerClient {
     // 本次运行的闭包级终结标志：旧任务（含被取消的）监听器与本任务互不干扰
     let done = false
     const finish = () => {
+      if (done) return
       done = true
       this.currentFinish = null
       if (this.timer !== null) clearTimeout(this.timer)
@@ -82,28 +85,48 @@ export class ScheduleWorkerClient {
         this.worker = null
       }
     }
-    this.currentFinish = finish
+    this.currentFinish = () => {
+      if (done) return
+      this.cancelled = true
+      finish()
+      handlers.onCancelled?.('user')
+    }
+    const fail = (error: unknown) => {
+      if (done) return
+      finish()
+      handlers.onError?.(error instanceof Error ? error.message : '排班计算失败')
+    }
 
     this.timer = setTimeout(() => {
-      if (this.worker === null) return
+      if (done) return
       this.cancelled = true
       finish()
       handlers.onCancelled?.('timeout')
     }, timeout)
 
-    const worker = factory()
+    let worker: MinimalWorker | null
+    try {
+      worker = factory()
+    } catch (error) {
+      fail(error)
+      return
+    }
     if (worker === null) {
       // 回退：主线程同步执行同一实现（含进度回调），协议一致
-      finish()
       try {
         const result = runScheduleJob(input, (p) => handlers.onProgress?.(p))
-        handlers.onDone?.(result)
+        if (!done) {
+          finish()
+          handlers.onDone?.(result)
+        }
       } catch (err) {
-        handlers.onError?.(err instanceof Error ? err.message : '排班计算失败')
+        fail(err)
       }
       return
     }
     this.worker = worker
+    worker.onerror = (event) => fail(new Error(event.message || '排班 Worker 加载或运行失败'))
+    worker.onmessageerror = () => fail(new Error('无法读取排班 Worker 的计算结果'))
 
     worker.addEventListener('message', (e) => {
       const msg = e.data
@@ -121,13 +144,15 @@ export class ScheduleWorkerClient {
       }
     })
 
-    worker.postMessage({ type: 'run', jobId, input } satisfies { type: 'run'; jobId: number; input: ScheduleJobInput })
+    try {
+      worker.postMessage({ type: 'run', jobId, input } satisfies { type: 'run'; jobId: number; input: ScheduleJobInput })
+    } catch (error) {
+      fail(error)
+    }
   }
 
   /** 用户取消：终止计算，当前排班零改动 */
   cancel(): void {
-    if (this.worker === null) return
-    this.cancelled = true
     this.currentFinish?.()
   }
 

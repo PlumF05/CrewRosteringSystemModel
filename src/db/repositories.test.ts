@@ -12,6 +12,7 @@ import {
   scheduleSnapshotRepo,
 } from './repositories'
 import type { Assistant, DutySchedule } from './schema'
+import { getDataRevision } from './dataRevision'
 
 /**
  * 仓储层单元测试。
@@ -34,6 +35,31 @@ beforeEach(async () => {
 })
 
 describe('assistantRepo', () => {
+  it.each([
+    { customMinSections: 1.5 }, { customMinSections: NaN }, { customMinSections: Infinity },
+    { customMaxSections: 1.5 }, { customMaxSections: NaN }, { customMaxSections: Infinity },
+    { customMaxSections: 0 }, { customMinSections: 4, customMaxSections: 2 },
+  ])('拒绝非法个人节数 %o，新增失败时不留记录或推进版本', async (overrides) => {
+    const revision = await getDataRevision()
+    await expect(assistantRepo.add({ ...baseAssistant, ...overrides })).rejects.toThrow()
+    expect(await assistantRepo.count()).toBe(0)
+    expect(await getDataRevision()).toBe(revision)
+  })
+
+  it('更新按合并后的上下限校验，失败时不修改记录或版本', async () => {
+    const id = await assistantRepo.add({ ...baseAssistant, customMinSections: 2, customMaxSections: 4 })
+    const original = await assistantRepo.get(id)
+    const revision = await getDataRevision()
+    for (const patch of [{ customMinSections: 5 }, { customMaxSections: 1.5 }, { customMinSections: NaN }]) {
+      await expect(assistantRepo.update(id, patch)).rejects.toThrow()
+      expect(await assistantRepo.get(id)).toEqual(original)
+      expect(await getDataRevision()).toBe(revision)
+    }
+    await assistantRepo.update(id, { customMinSections: undefined, customMaxSections: undefined })
+    expect((await assistantRepo.get(id))?.customMinSections).toBeUndefined()
+    expect((await assistantRepo.get(id))?.customMaxSections).toBeUndefined()
+  })
+
   it('新增并读取助理', async () => {
     const id = await assistantRepo.add({ ...baseAssistant })
     const got = await assistantRepo.get(id)
