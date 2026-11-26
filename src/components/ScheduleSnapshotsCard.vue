@@ -154,7 +154,8 @@ async function doSnapExport(row: ScheduleSnapshot) {
         <template #default="{ row }">
           <el-button link type="primary" size="small" @click="doSnapCompare(row as ScheduleSnapshot)">对比</el-button>
           <el-button link size="small" @click="doSnapExport(row as ScheduleSnapshot)">导出</el-button>
-          <el-button link type="warning" size="small" @click="askSnapRestore(row as ScheduleSnapshot)">恢复</el-button>
+          <el-button v-if="row.data.length" link type="warning" size="small" @click="askSnapRestore(row as ScheduleSnapshot)">恢复</el-button>
+          <span v-else title="该快照没有排班记录，无法恢复">无排班可恢复</span>
           <el-button link type="danger" size="small" @click="doSnapDelete(row as ScheduleSnapshot)">删除</el-button>
         </template>
       </el-table-column>

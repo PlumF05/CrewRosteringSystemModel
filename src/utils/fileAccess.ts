@@ -43,6 +43,11 @@ export interface PickedFile {
   data: Uint8Array
 }
 
+export interface PickedFileSource {
+  name: string
+  read: () => Promise<Uint8Array>
+}
+
 /**
  * Tauri：弹出系统「打开」对话框并读取所选 xlsx。
  * @returns 所选文件；null=用户取消或非 Tauri 环境（调用方走 <input type="file"> 回退）
@@ -59,15 +64,21 @@ export async function openXlsx(): Promise<PickedFile | null> {
 
 /**
  * Tauri：弹出系统「打开」对话框并读取**多个** xlsx（S2 批量导入，FE-05）。
+ * lazy=true 时只返回读取器，批量服务可在数量校验后逐项读取；无参数保留已读取结果。
  * @returns 所选文件数组；null=用户取消或非 Tauri 环境（调用方走 <input multiple> 回退）
  */
-export async function openXlsxMultiple(): Promise<PickedFile[] | null> {
+export function openXlsxMultiple(options: { lazy: true }): Promise<PickedFileSource[] | null>
+export function openXlsxMultiple(options?: { lazy?: false }): Promise<PickedFile[] | null>
+export async function openXlsxMultiple(options: { lazy?: boolean } = {}): Promise<Array<PickedFile | PickedFileSource> | null> {
   if (!isTauri) return null
   const { open } = await import('@tauri-apps/plugin-dialog')
   const { readFile } = await import('@tauri-apps/plugin-fs')
   const picked = await open({ multiple: true, filters: XLSX_FILTER })
   if (picked === null) return null
   const paths = Array.isArray(picked) ? picked : [picked]
+  if (options.lazy) {
+    return paths.map(path => ({ name: path.split(/[\\/]/).pop() ?? path, read: () => readFile(path) }))
+  }
   const out: PickedFile[] = []
   for (const p of paths) {
     out.push({ name: p.split(/[\\/]/).pop() ?? p, data: await readFile(p) })

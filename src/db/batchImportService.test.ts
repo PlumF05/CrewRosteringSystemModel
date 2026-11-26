@@ -7,7 +7,7 @@
  * "同号不同内容"通过在合法文件字节尾追加一位构造（xlsx/zip 容忍尾随字节，
  * 摘要不同但归属同一学号）。
  */
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -31,6 +31,59 @@ beforeEach(async () => {
 })
 
 d('FE-05：混合批次逐项结果', () => {
+  it('惰性读取也保留整批重复与同学号保护，不将选择拆为独立导入', async () => {
+    const data = load('示例学生A.xlsx')
+    const variant = new Uint8Array(data.length + 1)
+    variant.set(data)
+    variant[data.length] = 0x20
+    const read = vi.fn().mockResolvedValueOnce(data).mockResolvedValueOnce(data).mockResolvedValueOnce(variant)
+    const results = await importTimetableBatch(['A.xlsx', 'A-copy.xlsx', 'A-variant.xlsx'].map(fileName => ({
+      fileName, read: () => read(),
+    })))
+    expect(results.map(result => result.status)).toEqual(['ok', 'skipped', 'failed'])
+    expect(results[1].message).toContain('A.xlsx')
+    expect(results[2].message).toContain('同一学号')
+    expect(await assistantRepo.count()).toBe(1)
+    expect(read).toHaveBeenCalledTimes(3)
+  })
+
+  it('超过文件数上限时任何读取器都不执行，也不产生部分写入', async () => {
+    const read = vi.fn(async () => load('示例学生A.xlsx'))
+    const files = Array.from({ length: BATCH_LIMITS.maxFiles + 1 }, (_, index) => ({ fileName: `f${index}.xlsx`, read }))
+    await expect(importTimetableBatch(files)).rejects.toThrow('最多')
+    expect(read).not.toHaveBeenCalled()
+    expect(await assistantRepo.count()).toBe(0)
+  })
+
+  it('每读完一个文件就导入，单文件读取失败仍报告该项并继续后续文件', async () => {
+    const results = await importTimetableBatch([
+      { fileName: 'A.xlsx', read: async () => load('示例学生A.xlsx') },
+      { fileName: 'unreadable.xlsx', read: async () => {
+        expect(await assistantRepo.count()).toBe(1)
+        throw new Error('合成文件读取失败')
+      } },
+      { fileName: 'B.xlsx', read: async () => load('示例学生B.xlsx') },
+    ])
+    expect(results.map(result => result.status)).toEqual(['ok', 'failed', 'ok'])
+    expect(results[1].fileName).toBe('unreadable.xlsx')
+    expect(results[1].message).toContain('读取失败')
+    expect(await assistantRepo.count()).toBe(2)
+  })
+
+  it('已知大小超限不读取，未知大小读取后仍校验，后续合法文件继续导入', async () => {
+    const tooLarge = vi.fn(async () => new Uint8Array())
+    const results = await importTimetableBatch([
+      { fileName: 'known-large.xlsx', size: BATCH_LIMITS.maxFileBytes + 1, read: tooLarge },
+      { fileName: 'unknown-large.xlsx', read: async () => new Uint8Array(BATCH_LIMITS.maxFileBytes + 1) },
+      { fileName: 'B.xlsx', read: async () => load('示例学生B.xlsx') },
+    ])
+    expect(results.map(result => result.status)).toEqual(['failed', 'failed', 'ok'])
+    expect(results[0].message).toContain('文件过大')
+    expect(results[1].message).toContain('文件过大')
+    expect(tooLarge).not.toHaveBeenCalled()
+    expect(await assistantRepo.count()).toBe(1)
+  })
+
   it('3 合法 + 1 损坏 + 1 同内容重复：成功/失败/跳过各自正确', async () => {
     const a = load('示例学生A.xlsx')
     const results = await importTimetableBatch([

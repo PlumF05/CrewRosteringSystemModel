@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { save, writeFile } = vi.hoisted(() => ({ save: vi.fn(), writeFile: vi.fn() }))
-vi.mock('@tauri-apps/plugin-dialog', () => ({ save }))
-vi.mock('@tauri-apps/plugin-fs', () => ({ writeFile }))
+const { save, writeFile, open, readFile } = vi.hoisted(() => ({ save: vi.fn(), writeFile: vi.fn(), open: vi.fn(), readFile: vi.fn() }))
+vi.mock('@tauri-apps/plugin-dialog', () => ({ save, open }))
+vi.mock('@tauri-apps/plugin-fs', () => ({ writeFile, readFile }))
 
 beforeEach(() => {
   vi.resetModules()
-  vi.clearAllMocks()
+  vi.resetAllMocks()
   vi.stubGlobal('window', { __TAURI_INTERNALS__: {} })
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -33,5 +33,37 @@ describe('原生文件保存', () => {
     const { saveXlsx } = await import('./fileAccess')
     expect(await saveXlsx('schedule.xlsx', new Uint8Array())).toBe(false)
     expect(save).not.toHaveBeenCalled()
+  })
+})
+
+describe('原生批量文件选择', () => {
+  it('惰性模式选择后不读取文件，仅在对应读取器执行时访问所选路径', async () => {
+    const { openXlsxMultiple } = await import('./fileAccess')
+    open.mockResolvedValue(['D:\\synthetic\\A.xlsx', 'D:\\synthetic\\B.xlsx'])
+    const bytes = new Uint8Array([1, 2])
+    readFile.mockResolvedValue(bytes)
+    const files = await openXlsxMultiple({ lazy: true })
+    expect(files?.map(file => file.name)).toEqual(['A.xlsx', 'B.xlsx'])
+    expect(readFile).not.toHaveBeenCalled()
+    expect(await files![0].read()).toEqual(bytes)
+    expect(readFile).toHaveBeenCalledExactlyOnceWith('D:\\synthetic\\A.xlsx')
+  })
+
+  it('某个桌面文件读失败不在选择阶段中断，也不阻止其他文件读取', async () => {
+    const { openXlsxMultiple } = await import('./fileAccess')
+    open.mockResolvedValue(['D:\\synthetic\\bad.xlsx', 'D:\\synthetic\\good.xlsx'])
+    readFile.mockRejectedValueOnce(new Error('合成读盘失败')).mockResolvedValueOnce(new Uint8Array([3]))
+    const files = await openXlsxMultiple({ lazy: true })
+    await expect(files![0].read()).rejects.toThrow('合成读盘失败')
+    expect(await files![1].read()).toEqual(new Uint8Array([3]))
+    expect(readFile.mock.calls.map(([path]) => path)).toEqual(['D:\\synthetic\\bad.xlsx', 'D:\\synthetic\\good.xlsx'])
+  })
+
+  it('无参数调用保留原来的已读取文件结果', async () => {
+    const { openXlsxMultiple } = await import('./fileAccess')
+    open.mockResolvedValue('D:\\synthetic\\A.xlsx')
+    const bytes = new Uint8Array([1])
+    readFile.mockResolvedValue(bytes)
+    expect(await openXlsxMultiple()).toEqual([{ name: 'A.xlsx', data: bytes }])
   })
 })

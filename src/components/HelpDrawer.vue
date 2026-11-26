@@ -48,20 +48,20 @@ interface HelpStep {
  */
 const COURSE_FILE_STEPS: HelpStep[] = [
   {
-    title: "登录教务系统，打开顶部「课程」菜单",
-    desc: "在教务系统顶部导航栏点击「课程」（图中红框处），进入课程相关功能。",
+    title: "打开「课程」菜单",
+    desc: "登录教务系统，点击顶部「课程」（红框处）。",
     caption: "教务系统顶部导航的「课程」入口",
     src: step01,
   },
   {
-    title: "「课表查询」→「学生课程表」→「打印」",
-    desc: "左侧菜单依次点击「课表查询」（标注 1）与展开后的「学生课程表」（标注 2）；右侧课表显示出来后，点击「打印」按钮（标注 3），打开课表查看页。",
+    title: "查询学生课表并打印",
+    desc: "依次点击「课表查询」（标注 1）、「学生课程表」（标注 2），再点「打印」（标注 3）。",
     caption: "课表查询路径与「打印」入口（操作示意）",
     src: step02,
   },
   {
-    title: "在课表查看页点击「导出 Excel」",
-    desc: "在课表查看页底部工具栏点击「导出 Excel」（图中红框处），即可下载得到 xlsx 文件——该文件正是本系统「课程表管理」需要导入的文件。",
+    title: "导出 Excel",
+    desc: "在课表查看页点击「导出 Excel」（红框处），保存 xlsx 后回到本应用导入。",
     caption: "导出 Excel，得到可导入的 xlsx",
     src: step03,
   },
@@ -108,12 +108,8 @@ watch(visible, (v) => {
   emit("update:modelValue", v);
 });
 
-/**
- * 默认展开的分区：「快速上手」「获取课程表文件」「常见问题」。
- * 其余分区（助理管理 / 课程表管理 / 排班配置 / 排班表 / 数据与安全）内容较长，默认折叠。
- * 说明：图文步骤一并默认展开，是为了让「文件从哪来」这个前置问题打开帮助即可看到。
- */
-const activeNames = ref<string[]>(["quick", "course-file", "faq"]);
+/** 默认只展开快速上手，其余说明按操作主题展开。 */
+const activeNames = ref<string[]>(["quick"]);
 </script>
 
 <template>
@@ -121,76 +117,25 @@ const activeNames = ref<string[]>(["quick", "course-file", "faq"]);
     v-model="visible"
     title="使用帮助"
     direction="rtl"
-    size="580px"
+    size="min(580px, 100vw)"
     :append-to-body="true"
     :close-on-press-escape="!previewOpen"
   >
     <div class="help">
-      <el-alert
-        type="success"
-        :closable="false"
-        title="三步生成排班：导入课程表 → 配置排班规则 → 生成并导出"
-        class="intro"
-      />
-
       <el-collapse v-model="activeNames">
         <el-collapse-item name="quick">
-          <template #title><b>快速上手（四步）</b></template>
+          <template #title><b>快速上手</b></template>
           <ol class="steps">
-            <li>
-              <b>新增助理</b
-              >：进入「助理管理」→「新增助理」(也可直接通过导入课程表时自动新增助理)，填写姓名、学号（全表唯一）、身份类型；
-              如需为该助理单独设定值班节数，展开"个性化值班节数"单独设置（不设置则跟随全局默认）。
-            </li>
-            <li>
-              <b>导入课程表</b>：进入「课程表管理」→ 选择学院标准 xlsx
-              文件，系统会按表头
-              "学生：姓名(学号)"自动建档或更新，并整体替换该生课程表。
-              <span class="ref"
-                >（该 xlsx
-                需先从教务系统导出，见下方「获取课程表文件」图文步骤）</span
-              >
-            </li>
-            <li>
-              <b>配置规则</b
-              >：进入「排班配置」，设定排班周期、上班节次与各约束；默认值即可直接使用。
-            </li>
-            <li>
-              <b>生成与导出</b>：进入「排班表」→ 选择周次 →「生成方案」预览
-              →「写入全部周排班」→ 「导出第 N 周排班」（默认含值班人电话）。
-            </li>
+            <li><b>导入课表</b>：在「课程表管理」选择教务系统导出的 xlsx，自动新增或更新助理。</li>
+            <li><b>设置规则</b>：在「排班配置」设置周次、工作日、节次和人数。</li>
+            <li><b>生成预览</b>：在「排班表」生成全部周方案，查看安排、缺口和变动。</li>
+            <li><b>保存并导出</b>：点「写入全部周排班」，再导出单周或多周表。</li>
           </ol>
         </el-collapse-item>
 
-        <el-collapse-item name="assistants">
-          <template #title><b>助理管理</b></template>
-          <ul class="items">
-            <li>
-              新增 / 编辑：姓名、学号（全表唯一）、身份类型、联系电话（11
-              位）、QQ、班级。
-            </li>
-            <li>
-              <b>个性化值班节数</b
-              >：开启"单独设置"后可为该助理指定最少/最多节数，覆盖全局默认；
-              开关开启时会以全局默认值预填。关闭开关即恢复跟随全局（旧覆盖值会被清除）。
-            </li>
-            <li>
-              列表中"值班节数"列：黄色标签表示该助理已单独设置；"跟随全局"表示未设置。
-            </li>
-            <li>
-              <b>删除</b
-              >：会同时删除该助理的课程表与排班记录（级联清理、不可恢复），请谨慎操作。
-            </li>
-          </ul>
-        </el-collapse-item>
-
         <el-collapse-item name="course-file">
-          <template #title><b>获取课程表文件（教务系统图文步骤）</b></template>
-          <p class="lead">
-            本系统导入的 xlsx
-            需要先从教务系统导出，按以下三步操作即可。<b>点击图片可放大查看</b>（预览中可用左右箭头连续浏览，按
-            ESC 或点击空白处返回）。
-          </p>
+          <template #title><b>获取课程表文件（3 步图示）</b></template>
+          <p class="lead">点击图片放大，左右切换；按 Esc 返回。</p>
           <ol class="steps shots">
             <li v-for="(s, i) in COURSE_FILE_STEPS" :key="s.src">
               <b>{{ s.title }}</b>
@@ -216,114 +161,54 @@ const activeNames = ref<string[]>(["quick", "course-file", "faq"]);
         </el-collapse-item>
 
         <el-collapse-item name="courses">
-          <template #title><b>课程表管理（导入与查看）</b></template>
+          <template #title><b>助理与课表</b></template>
           <ul class="items">
-            <li>仅支持学院标准 <b>xlsx</b> 格式。</li>
-            <li>在「已存储的课程表」选择助理，可切换周次查看理论课和实验课。</li>
-            <li>
-              导入即自动归档：该学号已存在 →
-              更新姓名与身份类型（电话/QQ/班级保留不动）； 不存在 →
-              直接新建助理；两种情况都会整体替换该生课程表，重复导入同一文件结果一致。
-            </li>
-            <li>
-              导入完成后若检测到<b>已写入排班与新课程表冲突</b>（排在了有课的节次上），会列出明细，
-              并提供「删除这些冲突排班」/「去排班表重新生成」两个处理动作。
-            </li>
-            <li>
-              解析中无法识别的内容会以警告列出（不会静默丢弃），请核对后手工处理。
-            </li>
-            <li>
-              周次写法：<code>1-4周</code>、<code>10周</code>、<code>5-17周单周</code>、<code
-                >5-17周双周</code
-              >
-              等。
-            </li>
+            <li><b>导入</b>：仅支持学院网格 xlsx。按学号归档，再次导入会替换该生课程，保留已有电话、QQ 和班级。</li>
+            <li><b>批量</b>：每批最多 50 份、每份 10 MB。同批重复文件会跳过，同一学号已有成功结果时拒绝用另一份覆盖。</li>
+            <li><b>查看与编辑</b>：在「已存储的课程表」选择助理，切换周次查看，实验课带标记。点击课程卡片编辑；卡片含多条记录时先选一条。「全部课程」可看完整列表。</li>
+            <li><b>处理冲突</b>：选中助理后查看其当前课程与已保存排班的冲突。可删除列出的冲突排班，或去排班表重新生成；无法识别的节次需先核对。</li>
+            <li><b>课表状态</b>：「未导入」「待核对」者不参与自动排班。确实无课时，在「助理管理」点「确认无课」。</li>
+            <li><b>助理资料</b>：联系方式、个人节数在「助理管理」修改。删除助理会同时删除其课程和排班，请先导出 JSON 备份。</li>
           </ul>
         </el-collapse-item>
 
         <el-collapse-item name="config">
-          <template #title><b>排班配置</b></template>
+          <template #title><b>排班规则</b></template>
           <ul class="items">
-            <li><b>排班周期</b>：第 1~30 周，起 ≤ 止。</li>
-            <li>
-              <b>每人值班节数</b
-              >：全局默认的最少/最多节数；个别助理可在「助理管理」中单独设置覆盖。
-            </li>
-            <li><b>同时段人数</b>：同一时段最少/最多在岗人数。</li>
-            <li>
-              <b>工作日与上班节次</b>：默认周一~周五、上午 1~4 节与下午 6~9 节；
-              各区间<b>不能重叠</b>。
-            </li>
-            <li><b>排班模式</b>：各周独立（按每周课程分别计算）｜各周相同。</li>
-            <li><b>课程占用过滤</b>：理论课 / 实验课是否计入占用。</li>
-            <li>
-              <b>最少连续值班节数</b>：大于 1 时，孤立的单节值班不会被安排。
-            </li>
-            <li>
-              修改配置后需<b>重新生成排班</b>才会生效；已写入的旧排班不会自动消失。
-            </li>
+            <li><b>工作时间</b>：设置周次、工作日和节次，默认周一至周五、上午 1～4 节与下午 6～9 节。</li>
+            <li><b>节数与人数</b>：个人上下限按每周节数计算；个别助理可单独设置。同时段人数控制每节在岗人数。</li>
+            <li><b>课程占用</b>：选择理论课、实验课是否计入占用。「各周相同」按整个周期的课程占用生成统一安排。</li>
+            <li><b>修改后</b>：重新生成、检查预览，再写入；已保存的排班不会自动改动。</li>
           </ul>
         </el-collapse-item>
 
         <el-collapse-item name="schedule">
-          <template #title><b>排班表（生成 / 写入 / 导出）</b></template>
+          <template #title><b>排班、调整与导出</b></template>
           <ul class="items">
-            <li>「生成方案」：一次性生成周期内全部周，仅预览、不落库。</li>
-            <li>
-              每周方案可查看：时段网格、未满足时段、重排变动明细、每人工时（含各自目标区间）。
-            </li>
-            <li>
-              「写入全部周排班」：清空各周后写入（覆盖旧排班），请确认后再写入。
-            </li>
-            <li>
-              手动调整：点击值班表格子后可查看完整周表。原班次只有一人时自动选中；多人时先点要移动的人，
-              再点目标班次和「确认调整」。空班次可选择助理添加，整周空白也可手动安排。
-            </li>
-            <li>
-              点选或关闭不会保存；课程、人数等业务冲突仅提示原因，仍可确认。重复安排会拦截；
-              其他窗口已修改数据时会刷新周表，请重新选择。锁定、移除与短段例外在「所选人员的其他操作」中。
-            </li>
-            <li>
-              「导出第 N 周排班」和「导出多周工作簿」均使用学院排班表版式生成 xlsx，
-              默认含值班人<b>电话</b>（姓名与电话上下两行）；关闭"含电话"则只导出姓名。
-            </li>
-          </ul>
-        </el-collapse-item>
-
-        <el-collapse-item name="faq">
-          <template #title><b>常见问题</b></template>
-          <ul class="faq">
-            <li>
-              <b>为什么有人被排在上课时间？</b>
-              可能是该课程未导入、周次不覆盖，或手动调整时选择忽略了冲突提示。
-              课程表更新后请重新生成排班；导入时系统也会提示与既有排班的冲突。
-            </li>
-            <li>
-              <b>为什么某天 / 某时段没有人？</b>
-              通常容量不足（每人最多节数、每时段人数上限）或该时段全员有课。可提高上限、
-              增加助理等。
-            </li>
-            <li>
-              <b>改了排班配置，旧排班会消失吗？</b>
-              已写入的周次、节次和工作日仍会显示，表格同时包含当前规则与历史安排。
-              旧安排可能不再符合新规则，可先备份或创建快照，再检查重排预览与变动明细。
-            </li>
-            <li>
-              <b>删除助理会影响什么？</b>
-              其课程表与排班记录会一并删除且不可恢复；如需保留请先导出排班表备份。
-            </li>
+            <li><b>生成与写入</b>：生成只产生预览；「写入全部周排班」才保存并替换对应周的旧安排。导出读取已保存的排班。</li>
+            <li><b>手动调整</b>：点已写入表格，选人和目标班次，再「确认调整」。原格单人时自动选中，多人时只移动所选一人；空格可添加。</li>
+            <li><b>冲突提示</b>：仅点选或关闭不会修改。业务冲突可忽略并确认，重复安排和过期数据仍会拦截；自动排班仍遵守约束。</li>
+            <li><b>其他操作</b>：在「所选人员的其他操作」中锁定、解锁或移除。手调可用「撤销」「重做」；大改前可「创建快照」留存排班。</li>
+            <li><b>导出</b>：单周、多周均为标准样式 Excel，按「含电话」开关输出；快照导出不含电话。所有排班工作簿均不含学号或 QQ。</li>
           </ul>
         </el-collapse-item>
 
         <el-collapse-item name="data">
-          <template #title><b>数据与安全</b></template>
+          <template #title><b>备份与恢复</b></template>
           <ul class="items">
-            <li>
-              全部数据保存在<b>本机</b>浏览器数据库（IndexedDB），不联网、不上传。
-            </li>
-            <li>建议定期导出排班表留存备份。</li>
-            <li>清理浏览器站点数据会连带删除本系统数据，请谨慎操作。</li>
-            <li>导出文件包含联系电话时，请妥善保管，避免个人信息外泄。</li>
+            <li><b>分发与备份</b>：Excel 用于打印分发；完整恢复或换机，请到「数据管理」→「导出备份」保存 JSON。</li>
+            <li><b>恢复</b>：点「从备份恢复…」，核对文件与数量后确认。恢复会整体替换当前业务数据，操作前先备份。</li>
+            <li><b>数据位置</b>：业务数据保存在本机，开发浏览器与桌面版分别存储。换机需导入 JSON，不会自动同步。</li>
+            <li><b>保管</b>：JSON 包含助理资料，请妥善保管。清理浏览器站点数据前先备份。</li>
+          </ul>
+        </el-collapse-item>
+
+        <el-collapse-item name="faq">
+          <template #title><b>遇到问题</b></template>
+          <ul class="faq">
+            <li><b>空班次较多</b>查看预览中的缺口原因，检查助理数量、每周节数和人数要求后再生成。</li>
+            <li><b>只重排几周</b>规则选「各周独立」，再到「排班表」选「增量重排」和目标周次。</li>
+            <li><b>提示数据已变化</b>重新加载当前数据后再选择和保存；生成预览过期时需重新生成。</li>
           </ul>
         </el-collapse-item>
       </el-collapse>
@@ -334,9 +219,6 @@ const activeNames = ref<string[]>(["quick", "course-file", "faq"]);
 <style scoped>
 .help {
   padding: 0 4px;
-}
-.intro {
-  margin-bottom: 12px;
 }
 .steps {
   margin: 0;
@@ -365,10 +247,6 @@ const activeNames = ref<string[]>(["quick", "course-file", "faq"]);
   margin: 0 0 10px;
   line-height: 1.7;
   color: var(--el-text-color-regular);
-}
-.ref {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
 }
 .shots > li {
   margin-bottom: 18px;
@@ -406,10 +284,5 @@ const activeNames = ref<string[]>(["quick", "course-file", "faq"]);
   text-align: center;
   font-size: 12px;
   color: var(--el-text-color-secondary);
-}
-code {
-  background: var(--el-fill-color-light);
-  padding: 0 4px;
-  border-radius: 3px;
 }
 </style>

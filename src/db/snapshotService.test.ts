@@ -28,6 +28,27 @@ beforeEach(async () => {
 })
 
 describe('命名快照（FE-16）', () => {
+  it('空快照不能恢复，当前排班、撤销链与业务版本保持不变', async () => {
+    await configRepo.set('rules', rules())
+    const id = await createNamedSnapshot('尚无排班的空快照')
+    const assistantId = await assistantRepo.add({
+      name: '示例学生A', studentNo: 'EMPTY-SNAPSHOT', identity: 'undergrad', timetableStatus: 'confirmed_empty',
+    })
+    await addManualAssignment({ weekNo: 1, dayOfWeek: 1, timeSlot: 'c1', assistantId }, await getDataRevision())
+    const rows = await db.duty_schedule.toArray()
+    const journal = await db.config.get('adjustJournal')
+    const revision = await getDataRevision()
+    const logCount = await db.operation_log.count()
+
+    const result = await restoreSnapshot(id, revision)
+
+    expect(result.problems).toEqual(['该快照没有排班记录，无法恢复'])
+    expect(await db.duty_schedule.toArray()).toEqual(rows)
+    expect(await db.config.get('adjustJournal')).toEqual(journal)
+    expect(await getDataRevision()).toBe(revision)
+    expect(await db.operation_log.count()).toBe(logCount)
+  })
+
   it('恢复必须服从当前人数上限，不能用快照的旧规则放行', async () => {
     await configRepo.set('rules', rules({ maxPerSlot: 2 }))
     for (const studentNo of ['AUDIT-S1', 'AUDIT-S2']) {

@@ -8,17 +8,16 @@
  * 语义要点：
  * - 手动改课是"老师明确知道这条课存在"的动作：写入后按当前完整课程表重算四分类状态
  *   （全部可识别 → ready；含无法识别节次 → needs_review；删到 0 条 → confirmed_empty）；
- * - 排班不在这里改：影响分析只报告（冲突/待核对/受影响条数），处理动作
- *   （删除冲突排班/去重排）由界面已有入口承接；
+ * - 影响分析只报告冲突与待核对。用户选择删除冲突排班时，按读取时的版本复核后删除。
  * - 周次文本沿用解析器的 parseWeekList（"1-4周,6-17周单周"），校验失败拒绝保存。
  */
 import { db } from './database'
-import { assistantRepo, operationLogRepo } from './repositories'
-import { withDataRevision } from './dataRevision'
+import { assistantRepo, configRepo, operationLogRepo } from './repositories'
+import { getDataRevision, withDataRevision } from './dataRevision'
 import { deriveImportStatus } from '../algorithms/timetableStatus'
-import { findDutyConflicts, findDutyNeedsReview, type DutyConflict, type DutyNeedsReview } from '../algorithms/dutyConflict'
+import { findDutyConflicts, findDutyNeedsReview, type ConflictCourse, type DutyConflict, type DutyNeedsReview } from '../algorithms/dutyConflict'
 import type { Course, CourseKind } from './schema'
-import type { SchedulingRules } from '../algorithms/types'
+import { normalizeRules, type SchedulingRules } from '../algorithms/types'
 import { parseWeekList } from '../utils/weekParser'
 
 export interface CourseEditInput {
@@ -88,7 +87,9 @@ export async function updateCourse(courseId: number, input: CourseEditInput): Pr
     const row = await db.course.get(courseId)
     if (!row) throw new Error('课程记录不存在（可能已被删除），请刷新')
     const assistantId = row.assistantId
-    await db.course.put({ ...row, ...toRow(assistantId, input) } as Course)
+    const edited = toRow(assistantId, input)
+    if (input.note === undefined) edited.note = row.note
+    await db.course.put({ ...row, ...edited })
     const status = await recomputeStatus(assistantId)
     await operationLogRepo.add('course.update', { assistantId, courseName: input.courseName, timetableStatus: status, via: 'manual-edit' })
   })
@@ -105,6 +106,8 @@ export async function removeCourse(courseId: number): Promise<void> {
 }
 
 export interface CourseChangeImpact {
+  assistantId: number
+  revision: number
   conflicts: DutyConflict[]
   needsReview: DutyNeedsReview[]
 }
@@ -112,29 +115,37 @@ export interface CourseChangeImpact {
 /** 课程变化后对已写入排班的影响：与导入路径同一套冲突/待核对判定 */
 export async function analyzeCourseImpact(
   assistantId: number,
-  rules: SchedulingRules,
+  rules?: SchedulingRules,
 ): Promise<CourseChangeImpact> {
-  const [courses, duties] = await Promise.all([
-    db.course.where('assistantId').equals(assistantId).toArray(),
-    db.duty_schedule.where('assistantId').equals(assistantId).toArray(),
-  ])
-  const conflictCourses = courses.map((c) => ({
-    assistantId,
-    kind: c.kind,
-    dayOfWeek: c.dayOfWeek,
-    courseName: c.courseName,
-    sectionText: c.sectionText,
-    weekRanges: c.weekRanges as [number, number][],
-  }))
-  const dutyRows = duties.map((d) => ({
-    id: d.id,
-    weekNo: d.weekNo,
-    dayOfWeek: d.dayOfWeek,
-    timeSlot: d.timeSlot,
-    assistantId: d.assistantId,
-  }))
-  return {
-    conflicts: findDutyConflicts({ rules, assistantId, courses: conflictCourses, duties: dutyRows }),
-    needsReview: findDutyNeedsReview({ rules, assistantId, courses: conflictCourses, duties: dutyRows }),
-  }
+  return db.transaction('r', [db.course, db.duty_schedule, db.config], async () => {
+    const currentRules = rules ?? normalizeRules(await configRepo.get<SchedulingRules>('rules'))
+    const [courses, duties, revision] = await Promise.all([
+      db.course.where('assistantId').equals(assistantId).toArray(),
+      db.duty_schedule.where('assistantId').equals(assistantId).toArray(),
+      getDataRevision(),
+    ])
+    const conflictCourses = courses.map((course): ConflictCourse => ({
+      ...course,
+      kind: course.kind ?? (course.note ? 'experiment' : 'theory'),
+    }))
+    const input = { rules: currentRules, assistantId, courses: conflictCourses, duties }
+    return {
+      assistantId,
+      revision,
+      conflicts: findDutyConflicts(input),
+      needsReview: findDutyNeedsReview(input),
+    }
+  })
+}
+
+export async function removeCourseConflicts(assistantId: number, revision: number): Promise<number> {
+  const { result } = await withDataRevision(revision, [db.course, db.duty_schedule, db.operation_log], async () => {
+    const impact = await analyzeCourseImpact(assistantId)
+    const ids = impact.conflicts.map((entry) => entry.id).filter((id): id is number => id !== undefined)
+    if (ids.length === 0) throw new Error('当前没有可删除的冲突排班')
+    await db.duty_schedule.bulkDelete(ids)
+    await operationLogRepo.add('duty.remove.conflict', { assistantId, count: ids.length, via: 'course-review' })
+    return ids.length
+  })
+  return result
 }

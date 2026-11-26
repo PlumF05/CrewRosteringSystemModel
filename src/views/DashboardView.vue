@@ -116,6 +116,14 @@ async function loadActions() {
         assistantId: r.assistantId,
         source: r.source,
       })),
+      continuityExceptions: weekRows
+        .filter((r) => r.continuityExceptionReason)
+        .map((r) => ({
+          dayOfWeek: r.dayOfWeek,
+          slotKey: r.timeSlot,
+          assistantId: r.assistantId,
+          reason: r.continuityExceptionReason!,
+        })),
     })
     const unmet = report.gaps.filter((g) => g.type === 'slot-understaffed').length
     if (unmet > 0) {

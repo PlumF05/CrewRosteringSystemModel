@@ -15,36 +15,25 @@
  * - 落库前逐字段构造纯对象：存进 ref 的对象是响应式 Proxy，
  *   直接传给 IndexedDB 会因 structuredClone 不支持 Proxy 抛 DataCloneError（T-008）。
  */
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import WeeklyTimetable from "../components/WeeklyTimetable.vue";
-import {
-  assistantRepo,
-  configRepo,
-  courseRepo,
-  dutyScheduleRepo,
-  operationLogRepo,
-} from "../db/repositories";
+import { assistantRepo, courseRepo } from "../db/repositories";
+import { StaleDataError } from "../db/dataRevision";
 import { importTimetableForStudent } from "../db/importService";
-import { importTimetableBatch, type BatchItemResult } from "../db/batchImportService";
+import { importTimetableBatch, type BatchFileSource, type BatchItemResult } from "../db/batchImportService";
 import {
   addCourse,
   updateCourse,
   removeCourse,
   validateCourseEdit,
   analyzeCourseImpact,
+  removeCourseConflicts,
+  type CourseChangeImpact,
   type CourseEditInput,
 } from "../db/courseService";
 import type { Assistant, Course, Identity } from "../db/schema";
-import type { SchedulingRules } from "../algorithms/types";
-import { normalizeRules } from "../algorithms/types";
-import {
-  findDutyConflicts,
-  findDutyNeedsReview,
-  type DutyConflict,
-  type DutyNeedsReview,
-} from "../algorithms/dutyConflict";
 import {
   parseTimetableWorkbook,
   type ParseProblem,
@@ -83,9 +72,12 @@ interface ImportOutcome {
 }
 const lastImport = ref<ImportOutcome | null>(null);
 
-/** 导入课程表后检测到的冲突排班（排在了该生有课的节次上，SRS F06 第 3 条） */
-const conflicts = ref<DutyConflict[]>([]);
-const needsReview = ref<DutyNeedsReview[]>([]);
+const impact = ref<CourseChangeImpact>();
+const impactLoadFailed = ref(false);
+let impactRequest = 0;
+const selectedAssistant = computed(() => assistants.value.find((assistant) => assistant.id === viewAssistantId.value));
+const conflicts = computed(() => impact.value?.conflicts ?? []);
+const needsReview = computed(() => impact.value?.needsReview ?? []);
 const clearing = ref(false);
 
 const ACTION_TEXT: Record<ImportOutcome["action"], string> = {
@@ -180,7 +172,7 @@ function openCourseEdit(row: Course) {
   courseForm.value = {
     courseNo: row.courseNo ?? "",
     courseName: row.courseName,
-    kind: row.kind ?? "theory",
+    kind: row.kind ?? (row.note ? "experiment" : "theory"),
     dayOfWeek: row.dayOfWeek,
     sectionText: row.sectionText,
     weeksText: formatWeekRanges(row.weekRanges),
@@ -238,34 +230,34 @@ async function handleCourseRemoveConfirmed() {
 /** 课表变化对当前排班的影响（与导入路径同一套冲突/待核对判定，F06 第 3 条） */
 async function runImpact() {
   const id = viewAssistantId.value;
-  if (!id) {
-    conflicts.value = [];
-    needsReview.value = [];
-    return;
+  const request = ++impactRequest;
+  impact.value = undefined;
+  impactLoadFailed.value = false;
+  if (id === undefined) return;
+  try {
+    const result = await analyzeCourseImpact(id);
+    if (request === impactRequest && id === viewAssistantId.value) impact.value = result;
+  } catch {
+    if (request === impactRequest && id === viewAssistantId.value) impactLoadFailed.value = true;
   }
-  const savedRules = normalizeRules(await configRepo.get<SchedulingRules>("rules"));
-  const impact = await analyzeCourseImpact(id, savedRules);
-  conflicts.value = impact.conflicts;
-  needsReview.value = impact.needsReview;
 }
 
 async function clearConflicts() {
-  const ids = conflicts.value
-    .map((c) => c.id)
-    .filter((x): x is number => x !== undefined);
-  if (ids.length === 0) return;
+  const current = impact.value;
+  if (clearing.value || !current?.conflicts.length || current.assistantId !== viewAssistantId.value) return;
   clearing.value = true;
   try {
-    await dutyScheduleRepo.removeMany(ids);
-    await operationLogRepo.add("duty.remove.conflict", {
-      studentNo: lastImport.value?.studentNo,
-      count: ids.length,
-      via: "course-import",
-    });
-    conflicts.value = [];
-    ElMessage.success(`已删除 ${ids.length} 条与课程表冲突的排班记录`);
+    const count = await removeCourseConflicts(current.assistantId, current.revision);
+    ElMessage.success(`已删除 ${count} 条与课程表冲突的排班记录`);
+    await runImpact();
   } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : "删除失败");
+    if (err instanceof StaleDataError) {
+      ElMessage.warning("数据已更新，正在重新核对课程冲突");
+      await loadStored();
+      await runImpact();
+    } else {
+      ElMessage.error(err instanceof Error ? err.message : "删除失败");
+    }
   } finally {
     clearing.value = false;
   }
@@ -282,28 +274,32 @@ async function onFileChange(e: Event) {
   if (files.length === 0) return;
   // 浏览器环境回退入口；Tauri 桌面端走 pickAndImport（系统文件对话框）
   if (files.length === 1) {
-    await handleBuffer(await files[0].arrayBuffer());
+    try {
+      await handleBuffer(await files[0].arrayBuffer());
+    } catch (err) {
+      ElMessage.error(err instanceof Error ? `读取失败：${err.message}` : "读取文件失败");
+    }
     return;
   }
   // S2 批量导入（FE-05）：多文件逐项处理，逐项报告
   await runBatch(
-    files.map((f) => ({ fileName: f.name, data: new Uint8Array() })),
-    async (i) => new Uint8Array(await files[i].arrayBuffer()),
+    files.map((f) => ({ fileName: f.name, size: f.size, read: async () => new Uint8Array(await f.arrayBuffer()) })),
   );
 }
 
-/** Tauri 桌面端：弹出系统「打开」对话框选 xlsx（支持多选），读取后进入与浏览器一致的解析导入流程 */
+/** Tauri 桌面端仅选择文件；读取交给单文件或批量流程，避免选择时预读整批。 */
 async function pickAndImport() {
-  const picked = await openXlsxMultiple();
-  if (!picked || picked.length === 0) return; // 用户取消
-  if (picked.length === 1) {
-    await handleBuffer(picked[0].data.buffer as ArrayBuffer);
-    return;
+  try {
+    const picked = await openXlsxMultiple({ lazy: true });
+    if (!picked || picked.length === 0) return; // 用户取消
+    if (picked.length === 1) {
+      await handleBuffer((await picked[0].read()).buffer as ArrayBuffer);
+      return;
+    }
+    await runBatch(picked.map((p) => ({ fileName: p.name, read: p.read })));
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? `读取失败：${err.message}` : "选择或读取文件失败");
   }
-  await runBatch(
-    picked.map((p) => ({ fileName: p.name, data: new Uint8Array() })),
-    async (i) => picked[i].data,
-  );
 }
 
 // ---------- S2 批量导入（FE-05）：逐项结果 ----------
@@ -311,18 +307,10 @@ const batchResults = ref<BatchItemResult[]>([]);
 const batchDialogVisible = ref(false);
 
 /** 惰性读取：逐文件取内容、处理完即释放（计划 §8：不同时读取无限文件） */
-async function runBatch(
-  files: Array<{ fileName: string; data: Uint8Array }>,
-  readAt: (index: number) => Promise<Uint8Array>,
-) {
+async function runBatch(files: BatchFileSource[]) {
   importing.value = true;
   try {
-    const results: BatchItemResult[] = [];
-    for (let i = 0; i < files.length; i++) {
-      const data = await readAt(i);
-      const one = await importTimetableBatch([{ fileName: files[i].fileName, data }]);
-      results.push(...one);
-    }
+    const results = await importTimetableBatch(files);
     batchResults.value = results;
     batchDialogVisible.value = true;
     const ok = results.filter((r) => r.status === "ok").length;
@@ -333,6 +321,7 @@ async function runBatch(
     );
     await refreshAssistants();
     await loadStored();
+    await runImpact();
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : "批量导入失败");
   } finally {
@@ -344,8 +333,6 @@ async function runBatch(
 async function handleBuffer(buf: ArrayBuffer) {
   importing.value = true;
   lastImport.value = null;
-  conflicts.value = [];
-  needsReview.value = [];
   try {
     const result = parseTimetableWorkbook(new Uint8Array(buf));
 
@@ -381,54 +368,11 @@ async function handleBuffer(buf: ArrayBuffer) {
       problems: result.problems,
     };
     await refreshAssistants();
-    viewAssistantId.value = outcome.assistantId;
-    await loadStored();
-
-    // F06 第 3 条：课程表变更后检测与既有排班的冲突，并提示如何处理
-    const savedRules = normalizeRules(
-      await configRepo.get<SchedulingRules>("rules"),
-    );
-    const duties = (await dutyScheduleRepo.all()).filter(
-      (d) => d.assistantId === outcome.assistantId,
-    );
-    conflicts.value = findDutyConflicts({
-      rules: savedRules,
-      assistantId: outcome.assistantId,
-      courses: result.courses.map((c) => ({
-        assistantId: outcome.assistantId,
-        kind: c.kind,
-        dayOfWeek: c.dayOfWeek,
-        courseName: c.courseName,
-        sectionText: c.sectionText,
-        weekRanges: c.weekRanges,
-      })),
-    duties: duties.map((d) => ({
-      id: d.id,
-      weekNo: d.weekNo,
-      dayOfWeek: d.dayOfWeek,
-      timeSlot: d.timeSlot,
-      assistantId: d.assistantId,
-    })),
-    });
-    needsReview.value = findDutyNeedsReview({
-      rules: savedRules,
-      assistantId: outcome.assistantId,
-      courses: result.courses.map((c) => ({
-        assistantId: outcome.assistantId,
-        kind: c.kind,
-        dayOfWeek: c.dayOfWeek,
-        courseName: c.courseName,
-        sectionText: c.sectionText,
-        weekRanges: c.weekRanges,
-      })),
-      duties: duties.map((d) => ({
-        id: d.id,
-        weekNo: d.weekNo,
-        dayOfWeek: d.dayOfWeek,
-        timeSlot: d.timeSlot,
-        assistantId: d.assistantId,
-      })),
-    });
+    if (viewAssistantId.value === outcome.assistantId) {
+      await Promise.all([loadStored(), runImpact()]);
+    } else {
+      viewAssistantId.value = outcome.assistantId;
+    }
 
     ElMessage.success(
       outcome.action === "created"
@@ -535,66 +479,6 @@ async function handleBuffer(buf: ArrayBuffer) {
       class="block"
     />
 
-    <!-- F06 第 3 条：课程表变更后与既有排班的冲突提示与处理 -->
-    <el-alert
-      v-if="conflicts.length > 0"
-      type="error"
-      :closable="false"
-      class="block"
-    >
-      <template #title>
-        检测到
-        {{
-          conflicts.length
-        }}
-        条已写入排班落在了该生有课的节次上（课程表已更新，建议处理）
-      </template>
-      <div class="conflict-list">
-        <div
-          v-for="c in conflicts"
-          :key="`${c.weekNo}-${c.dayOfWeek}-${c.timeSlot}`"
-        >
-          第{{ c.weekNo }}周 星期{{ c.dayOfWeek }} 第{{ c.timeSlot.slice(1) }}节
-          —— 课程「{{ c.courseName }}」（{{ c.sectionText }}）
-        </div>
-      </div>
-      <div class="conflict-actions">
-        <el-button
-          type="danger"
-          size="small"
-          :loading="clearing"
-          @click="clearConflicts"
-        >
-          删除这些冲突排班
-        </el-button>
-        <el-button size="small" @click="goReschedule"
-          >去排班表重新生成</el-button
-        >
-      </div>
-    </el-alert>
-
-    <!-- P05（2026-10-26）：节次无法识别的课程 × 当天有排班 → 无法判定，必须"待核对"，
-         空冲突清单不等于安全 -->
-    <el-alert
-      v-if="needsReview.length > 0"
-      type="warning"
-      :closable="false"
-      class="block"
-    >
-      <template #title>
-        有 {{ needsReview.length }} 条排班与"节次无法识别"的课程同日，无法自动判定是否冲突，请人工核对
-      </template>
-      <div class="conflict-list">
-        <div
-          v-for="n in needsReview"
-          :key="`${n.weekNo}-${n.dayOfWeek}-${n.timeSlot}-${n.courseName}`"
-        >
-          第{{ n.weekNo }}周 星期{{ n.dayOfWeek }} 第{{ n.timeSlot.slice(1) }}节
-          —— 课程「{{ n.courseName }}」（节次原文：{{ n.sectionText }}）
-        </div>
-      </div>
-    </el-alert>
-
     <el-table
       :data="lastImport.courses"
       border
@@ -652,6 +536,71 @@ async function handleBuffer(buf: ArrayBuffer) {
         >新增课程</el-button
       >
     </div>
+    <el-alert
+      v-if="impactLoadFailed"
+      title="暂时无法核对课程与排班"
+      type="warning"
+      :closable="false"
+      class="block"
+    >
+      <el-button link type="primary" @click="runImpact">重新核对</el-button>
+    </el-alert>
+
+    <el-alert
+      v-if="conflicts.length > 0"
+      type="error"
+      :closable="false"
+      class="block"
+    >
+      <template #title>
+        {{ selectedAssistant?.name ?? "当前助理" }}有 {{ conflicts.length }} 条值班与课程冲突
+      </template>
+      <div class="conflict-list">
+        <div
+          v-for="c in conflicts"
+          :key="`${c.weekNo}-${c.dayOfWeek}-${c.timeSlot}`"
+        >
+          第{{ c.weekNo }}周 星期{{ c.dayOfWeek }} 第{{ c.timeSlot.slice(1) }}节
+          —— 课程「{{ c.courseName }}」（{{ c.sectionText }}）
+        </div>
+      </div>
+      <div class="conflict-actions">
+        <el-button
+          type="danger"
+          size="small"
+          :loading="clearing"
+          @click="clearConflicts"
+        >
+          删除这些冲突排班
+        </el-button>
+        <el-button size="small" @click="goReschedule"
+          >去排班表重新生成</el-button
+        >
+      </div>
+    </el-alert>
+
+    <!-- P05（2026-10-26）：节次无法识别的课程 × 当天有排班 → 无法判定，必须"待核对"，
+         空冲突清单不等于安全 -->
+    <el-alert
+      v-if="needsReview.length > 0"
+      type="warning"
+      :closable="false"
+      class="block"
+    >
+      <template #title>
+        有 {{ needsReview.length }} 条排班与"节次无法识别"的课程同日，无法自动判定是否冲突，请人工核对
+      </template>
+      <div class="conflict-list">
+        <div
+          v-for="n in needsReview"
+          :key="`${n.weekNo}-${n.dayOfWeek}-${n.timeSlot}-${n.courseName}`"
+        >
+          第{{ n.weekNo }}周 星期{{ n.dayOfWeek }} 第{{ n.timeSlot.slice(1) }}节
+          —— 课程「{{ n.courseName }}」（节次原文：{{ n.sectionText }}）
+        </div>
+      </div>
+    </el-alert>
+
     <el-empty
       v-if="!viewAssistantId"
       :description="assistants.length ? '请选择要查看的助理' : '暂无助理，请先导入课表或新增助理'"

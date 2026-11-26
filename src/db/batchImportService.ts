@@ -8,7 +8,7 @@
  *   不重复导入也不报错成"失败"；
  * - **不同内容争同一学生**：两个不同文件归属到同一学号时，**后者明确报冲突**，
  *   不按完成先后静默覆盖（先到者生效；用户应人工核对后自行选择重导哪个）；
- * - 批次限制：文件数与单文件大小有上限，超限整体拒绝。
+ * - 批次限制：文件数超限在读取前整批拒绝；单文件过大或读取失败逐项报告并继续。
  *
  * 每个文件的落库沿用 importTimetableForStudent 的单事务原子语义（V-011）。
  */
@@ -19,6 +19,14 @@ import { deriveImportStatus } from '../algorithms/timetableStatus'
 export interface BatchFileInput {
   fileName: string
   data: Uint8Array
+}
+
+/** 惰性文件源：先校验批次数量，再逐项读取、解析和导入，避免页面拆散批次状态。 */
+export interface BatchFileSource {
+  fileName: string
+  /** 浏览器 File 提供的已知大小；原生选择器可缺省，由读取后的字节数复核。 */
+  size?: number
+  read: () => Promise<Uint8Array>
 }
 
 export type BatchItemStatus = 'ok' | 'failed' | 'skipped'
@@ -55,8 +63,13 @@ function deriveIdentity(courses: Array<{ identity?: string }>): 'undergrad' | 'g
   return courses.some((c) => c.identity === 'graduate') ? 'graduate' : 'undergrad'
 }
 
+function oversized(fileName: string, bytes: number): BatchItemResult {
+  return { fileName, status: 'failed',
+    message: `文件过大（${(bytes / 1024 / 1024).toFixed(1)} MB > 上限 ${BATCH_LIMITS.maxFileBytes / 1024 / 1024} MB）` }
+}
+
 export async function importTimetableBatch(
-  files: BatchFileInput[],
+  files: Array<BatchFileInput | BatchFileSource>,
 ): Promise<BatchItemResult[]> {
   if (files.length === 0) return []
   if (files.length > BATCH_LIMITS.maxFiles) {
@@ -68,16 +81,26 @@ export async function importTimetableBatch(
   const results: BatchItemResult[] = []
 
   for (const f of files) {
-    if (f.data.byteLength > BATCH_LIMITS.maxFileBytes) {
-      results.push({
-        fileName: f.fileName,
-        status: 'failed',
-        message: `文件过大（${(f.data.byteLength / 1024 / 1024).toFixed(1)} MB > 上限 10 MB）`,
-      })
+    const knownSize = 'data' in f ? f.data.byteLength : f.size
+    if (knownSize !== undefined && knownSize > BATCH_LIMITS.maxFileBytes) {
+      results.push(oversized(f.fileName, knownSize))
       continue
     }
 
-    const hash = contentHash(f.data)
+    let data: Uint8Array
+    try {
+      data = 'data' in f ? f.data : await f.read()
+    } catch (error) {
+      results.push({ fileName: f.fileName, status: 'failed',
+        message: error instanceof Error ? `读取失败：${error.message}` : '读取文件失败' })
+      continue
+    }
+    if (data.byteLength > BATCH_LIMITS.maxFileBytes) {
+      results.push(oversized(f.fileName, data.byteLength))
+      continue
+    }
+
+    const hash = contentHash(data)
     const firstSeen = seenHash.get(hash)
     if (firstSeen !== undefined) {
       results.push({
@@ -92,7 +115,7 @@ export async function importTimetableBatch(
     // 解析：损坏/非课程表文件只影响自己
     let parsed: ReturnType<typeof parseTimetableWorkbook>
     try {
-      parsed = parseTimetableWorkbook(f.data)
+      parsed = parseTimetableWorkbook(data)
     } catch (e) {
       results.push({
         fileName: f.fileName,

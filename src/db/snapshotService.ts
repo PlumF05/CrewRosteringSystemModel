@@ -146,6 +146,7 @@ export async function restoreSnapshot(
     [db.config, db.assistant, db.course, db.schedule_snapshot, db.duty_schedule, db.operation_log], async () => {
       const snap = await db.schedule_snapshot.get(id)
       if (!snap) throw new Error('快照不存在')
+      if (snap.data.length === 0) return { problems: ['该快照没有排班记录，无法恢复'] }
       const review = await reviewSnapshotAgainstCurrent(snap)
       if (!review.ok) return review
 
