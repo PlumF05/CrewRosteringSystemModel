@@ -8,7 +8,8 @@
  * F08 预留：手动调整记录（source=manual）作为 keep 传给算法保留。
  */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { QuestionFilled } from '@element-plus/icons-vue'
+import { useRoute } from 'vue-router'
+import { Download, Lock, QuestionFilled } from '@element-plus/icons-vue'
 import type { DutySchedule } from '../db/schema'
 import {
   normalizeRules,
@@ -36,6 +37,7 @@ import {
   type GridKey,
 } from '../utils/scheduleGrid'
 
+const route = useRoute()
 const rules = ref<SchedulingRules>(JSON.parse(JSON.stringify(normalizeRules(null))))
 const weekNo = ref(1)
 /** 全部周的方案（尚未写入） */
@@ -174,6 +176,7 @@ const phoneById = ref<Map<number, string>>(new Map())
 const beforeRowsMap = ref<Map<number, DutySchedule[]>>(new Map())
 
 const weekOptions = computed(() => collectGridWeeks(rules.value, allStoredRows.value))
+const previewCount = computed(() => previews.value.reduce((sum, week) => sum + week.assignments.length, 0))
 
 
 /** 当前预览选中的周方案 */
@@ -199,7 +202,13 @@ async function loadWeek(initial = false) {
   allStoredRows.value = snapshot.duties
   nameById.value = new Map(snapshot.assistants.map((a) => [a.id!, a.name]))
   phoneById.value = new Map(snapshot.assistants.map((a) => [a.id!, a.phone ?? '']))
-  weekNo.value = initial || !weekOptions.value.includes(requestedWeek) ? rules.value.weekStart : requestedWeek
+  // 仪表盘按问题所在周次跳转；只在首次载入采用查询参数，后续刷新仍尊重手动切周。
+  const queryWeek = route.query.week
+  const initialWeek = typeof queryWeek === 'string' && /^[1-9]\d*$/.test(queryWeek)
+    ? Number(queryWeek)
+    : rules.value.weekStart
+  const targetWeek = initial ? initialWeek : requestedWeek
+  weekNo.value = weekOptions.value.includes(targetWeek) ? targetWeek : rules.value.weekStart
   storedRows.value = snapshot.duties.filter((r) => r.weekNo === weekNo.value)
 }
 
@@ -260,6 +269,10 @@ async function generate() {
     }
     if (excluded.length > 0) {
       ElMessage.warning(`已排除 ${excluded.length} 人（未参与本次排班）：${excluded.join('；')}`)
+    }
+    const pendingTimeCount = schedulableRows.filter((a) => a.pendingTimeCourses?.length).length
+    if (pendingTimeCount > 0) {
+      ElMessage.info(`${pendingTimeCount} 名助理有上课时间暂未确定的课程，按已排定时段生成`)
     }
     const schedulableIds = new Set(schedulableRows.map((a) => a.id!))
     const assistants = schedulableRows.map((a) => ({
@@ -512,9 +525,17 @@ async function write() {
 }
 
 /** 网格行：**每个节次一行**（第 1 节、第 2 节…），列 = 工作日，格子里是姓名列表 */
+type GridDuty = Pick<DutySchedule, 'dayOfWeek' | 'timeSlot' | 'assistantId' | 'source' | 'locked'>
+interface GridPerson {
+  name: string
+  manual: boolean
+  locked: boolean
+}
+
 interface GridRow {
+  key: string
   label: string
-  cells: Record<number, string>
+  cells: Record<number, GridPerson[]>
 }
 
 /**
@@ -524,20 +545,30 @@ interface GridRow {
 function buildGrid(
   keys: GridKey[],
   days: number[],
-  rows: Array<{ dayOfWeek: number; timeSlot: string; assistantId: number }>,
+  rows: GridDuty[],
 ): GridRow[] {
-  const map = new Map<string, string[]>()
+  const map = new Map<string, GridPerson[]>()
   for (const r of rows) {
     const key = `${r.dayOfWeek}|${r.timeSlot}`
     const list = map.get(key) ?? []
-    list.push(nameById.value.get(r.assistantId) ?? `#${r.assistantId}`)
+    list.push({
+      name: nameById.value.get(r.assistantId) ?? `#${r.assistantId}`,
+      manual: r.source === 'manual',
+      locked: r.locked === true,
+    })
     map.set(key, list)
   }
   return keys.map((g) => ({
     key: g.key,
     label: g.label,
-    cells: Object.fromEntries(days.map((d) => [d, (map.get(`${d}|${g.key}`) ?? []).join('、')])),
+    cells: Object.fromEntries(days.map((d) => [d, map.get(`${d}|${g.key}`) ?? []])),
   }))
+}
+
+function dutyCellLabel(label: string, cell: GridPerson[], day: number): string {
+  const position = `${GRID_DAY_LABELS[day]} ${label}`
+  const people = cell.map((person) => person.name + (person.locked ? '（已锁定）' : ''))
+  return people.length ? `${position}，调整值班：${people.join('、')}` : `${position}，添加值班`
 }
 
 const previewRows = computed(() =>
@@ -545,6 +576,7 @@ const previewRows = computed(() =>
     dayOfWeek: a.dayOfWeek,
     timeSlot: a.slotKey,
     assistantId: a.assistantId,
+    source: a.source,
   })),
 )
 const previewGridKeys = computed(() => collectGridKeys(rules.value, previewRows.value))
@@ -557,115 +589,104 @@ const storedGrid = computed(() => buildGrid(storedGridKeys.value, storedGridDays
 </script>
 
 <template>
-  <!-- 工具栏 -->
-  <el-card class="card">
-    <div class="toolbar">
-      <span>查看周次：</span>
-      <el-select v-model="weekNo" style="width: 140px" @change="onWeekChange">
-        <el-option v-for="w in weekOptions" :key="w" :value="w" :label="`第 ${w} 周`" />
-      </el-select>
-      <el-button type="primary" :loading="generating" @click="generate">
-        {{ previews.length ? '重新生成全部周方案' : `一次性生成第 ${rules.weekStart}~${rules.weekEnd} 周方案` }}
-      </el-button>
-      <el-button v-if="generating && scheduleClient.isBusy" type="danger" plain @click="cancelGenerate">
-        取消计算
-      </el-button>
-      <div v-if="generating && progressMsg" class="progress-line">
-        <el-progress :percentage="progressPercent" :stroke-width="8" style="flex: 1; min-width: 220px" />
-        <span class="progress-text">{{ progressMsg }}</span>
+  <el-card class="schedule-card">
+    <div class="schedule-bar">
+      <div class="schedule-heading">
+        <h2>生成排班</h2>
+        <p>{{ rules.uniformMode ? '各周排班相同' : '各周独立排班' }}</p>
       </div>
-      <el-radio-group v-model="rescheduleMode" size="small" style="margin-left: 8px">
-        <el-radio-button value="full">全量重排</el-radio-button>
-        <el-radio-button value="incremental">增量重排</el-radio-button>
-      </el-radio-group>
-      <template v-if="rescheduleMode === 'incremental'">
-        <span style="font-size: 12px; color: var(--el-text-color-secondary)">目标周次：</span>
-        <el-input-number v-model="targetWeekStart" size="small" :min="rules.weekStart" :max="rules.weekEnd" style="width: 90px" />
-        <span>~</span>
-        <el-input-number v-model="targetWeekEnd" size="small" :min="rules.weekStart" :max="rules.weekEnd" style="width: 90px" />
+      <div class="schedule-actions">
+        <el-radio-group v-model="rescheduleMode" aria-label="重排方式">
+          <el-radio-button value="full">全量重排</el-radio-button>
+          <el-radio-button value="incremental">增量重排</el-radio-button>
+        </el-radio-group>
+        <el-button type="primary" :loading="generating" @click="generate">
+          {{ rescheduleMode === 'incremental' ? '预览增量重排' : previews.length ? '重新生成全部周方案' : `一次性生成第 ${rules.weekStart}~${rules.weekEnd} 周方案` }}
+        </el-button>
+        <el-button v-if="generating && scheduleClient.isBusy" type="danger" plain @click="cancelGenerate">
+          取消计算
+        </el-button>
+      </div>
+    </div>
+    <div v-if="rescheduleMode === 'incremental' || previews.length" class="generation-options">
+      <div v-if="rescheduleMode === 'incremental'" class="schedule-actions">
+        <span class="control-label">目标周次</span>
+        <el-input-number v-model="targetWeekStart" class="range-input" aria-label="起始周" size="small" :min="rules.weekStart" :max="rules.weekEnd" />
+        <span class="control-label">至</span>
+        <el-input-number v-model="targetWeekEnd" class="range-input" aria-label="结束周" size="small" :min="rules.weekStart" :max="rules.weekEnd" />
         <el-tooltip
           content="以已写入方案为基准：锁定项不动，其余安排优先保留，只重算目标周次；输入未变化时保持零改动"
           placement="bottom"
         >
-          <el-icon style="color: var(--el-text-color-secondary)"><QuestionFilled /></el-icon>
+          <button class="help-icon" type="button" aria-label="增量重排说明"><el-icon><QuestionFilled /></el-icon></button>
         </el-tooltip>
-      </template>
-      <el-button
-        v-if="previews.length"
-        type="success"
-        :loading="writing"
-        @click="write"
-      >
-        写入全部周排班（共 {{ previews.reduce((s, w) => s + w.assignments.length, 0) }} 条）
+      </div>
+      <el-button v-if="previews.length" class="save-preview" type="success" :loading="writing" @click="write">
+        写入全部周排班（共 {{ previewCount }} 条）
       </el-button>
-      <el-tag v-if="rules.uniformMode" type="info">模式：各周排班相同</el-tag>
-      <el-alert
-        v-if="previews.length && rescheduleMode === 'incremental'"
-        :type="zeroChange ? 'success' : incrementalDiff.length ? 'warning' : 'success'"
-        :closable="false"
-        class="incr-result"
-        :title="
-          zeroChange
-            ? '增量重排：输入未变化，方案保持零改动'
-            : incrementalDiff.length
-              ? `增量重排：${incrementalDiff.length} 处变动（新增 ${incrementalDiff.filter(d => d.type==='added').length}、移除 ${incrementalDiff.filter(d => d.type==='removed').length}、替换 ${incrementalDiff.filter(d => d.type==='replaced').length}；范围外周保持原样）`
-              : '增量重排：全部安排可保留，无变动'
-        "
-      />
-      <el-table
-        v-if="previews.length && rescheduleMode === 'incremental' && incrementalDiff.length"
-        :data="incrementalDiff"
-        border
-        size="small"
-        max-height="240"
-        class="incr-result"
-      >
-        <el-table-column label="变动" width="80">
-          <template #default="{ row }">
-            <el-tag
-              size="small"
-              :type="row.type === 'added' ? 'success' : row.type === 'removed' ? 'danger' : 'warning'"
-            >
-              {{ row.type === 'added' ? '新增' : row.type === 'removed' ? '移除' : '替换' }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="周次" width="80">
-          <template #default="{ row }">第 {{ row.weekNo }} 周</template>
-        </el-table-column>
-        <el-table-column label="位置" width="150">
-          <template #default="{ row }">星期{{ row.dayOfWeek }} 第{{ row.slotKey.slice(1) }}节</template>
-        </el-table-column>
-        <el-table-column label="人员" min-width="150">
-          <template #default="{ row }">
-            <template v-if="row.type === 'replaced'">
-              {{ nameById.get(row.assistantId) ?? `#${row.assistantId}` }} →
-              {{ nameById.get(row.otherAssistantId!) ?? `#${row.otherAssistantId}` }}
-            </template>
-            <template v-else>{{ nameById.get(row.assistantId!) ?? `#${row.assistantId}` }}</template>
-          </template>
-        </el-table-column>
-        <el-table-column prop="reason" label="原因" min-width="240" />
-      </el-table>
-      <el-tag v-if="!rules.uniformMode" type="info">模式：各周独立</el-tag>
-      <el-divider direction="vertical" />
-      <el-tooltip
-        content="导出时自动把值班人的联系电话填入排班表；只含电话这一项个人信息，不含学号 / QQ"
-        placement="top"
-      >
-        <el-switch v-model="exportIncludePhone" active-text="含电话" />
-      </el-tooltip>
-      <el-button :loading="exporting" @click="doExport">导出第 {{ weekNo }} 周排班</el-button>
-      <el-button :loading="exportingMulti" @click="doExportMultiWeek">导出多周工作簿</el-button>
     </div>
+    <div v-if="generating && progressMsg" class="progress-line" role="status">
+      <el-progress :percentage="progressPercent" :stroke-width="6" />
+      <span>{{ progressMsg }}</span>
+    </div>
+    <el-alert
+      v-if="previews.length && rescheduleMode === 'incremental'"
+      :type="zeroChange ? 'success' : incrementalDiff.length ? 'warning' : 'success'"
+      :closable="false"
+      class="incr-result"
+      :title="
+        zeroChange
+          ? '增量重排：输入未变化，方案保持零改动'
+          : incrementalDiff.length
+            ? `增量重排：${incrementalDiff.length} 处变动（新增 ${incrementalDiff.filter(d => d.type==='added').length}、移除 ${incrementalDiff.filter(d => d.type==='removed').length}、替换 ${incrementalDiff.filter(d => d.type==='replaced').length}；范围外周保持原样）`
+            : '增量重排：全部安排可保留，无变动'
+      "
+    />
+    <el-table
+      v-if="previews.length && rescheduleMode === 'incremental' && incrementalDiff.length"
+      :data="incrementalDiff"
+      border
+      size="small"
+      max-height="240"
+      class="incr-result"
+    >
+      <el-table-column label="变动" width="80">
+        <template #default="{ row }">
+          <el-tag
+            size="small"
+            :type="row.type === 'added' ? 'success' : row.type === 'removed' ? 'danger' : 'warning'"
+          >
+            {{ row.type === 'added' ? '新增' : row.type === 'removed' ? '移除' : '替换' }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="周次" width="80">
+        <template #default="{ row }">第 {{ row.weekNo }} 周</template>
+      </el-table-column>
+      <el-table-column label="位置" width="150">
+        <template #default="{ row }">星期{{ row.dayOfWeek }} 第{{ row.slotKey.slice(1) }}节</template>
+      </el-table-column>
+      <el-table-column label="人员" min-width="150">
+        <template #default="{ row }">
+          <template v-if="row.type === 'replaced'">
+            {{ nameById.get(row.assistantId) ?? `#${row.assistantId}` }} →
+            {{ nameById.get(row.otherAssistantId!) ?? `#${row.otherAssistantId}` }}
+          </template>
+          <template v-else>{{ nameById.get(row.assistantId!) ?? `#${row.assistantId}` }}</template>
+        </template>
+      </el-table-column>
+      <el-table-column prop="reason" label="原因" min-width="240" />
+    </el-table>
   </el-card>
 
   <!-- 方案预览 -->
   <template v-if="previews.length">
-    <el-card class="card">
+    <el-card class="schedule-card preview-card">
       <template #header>
-        方案汇总（尚未写入）—— 共 {{ previews.length }} 周，总 {{ previews.reduce((s, w) => s + w.assignments.length, 0) }} 条
-        <span v-if="currentPreview?.replicated">（统一方案复制）</span>
+        <div class="schedule-heading">
+          <h2>方案预览</h2>
+          <p>尚未写入，共 {{ previews.length }} 周，{{ previewCount }} 条<span v-if="currentPreview?.replicated">，各周排班相同</span></p>
+        </div>
       </template>
       <el-table :data="previews" border size="small" max-height="240">
         <el-table-column prop="weekNo" label="周次" width="80">
@@ -705,8 +726,8 @@ const storedGrid = computed(() => buildGrid(storedGridKeys.value, storedGridDays
       </el-table>
 
       <div class="block preview-nav">
-        <span>查看周次：</span>
-        <el-select v-model="previewWeek" style="width: 140px">
+        <span class="control-label">预览周次</span>
+        <el-select v-model="previewWeek" class="week-select" aria-label="预览周次">
           <el-option v-for="w in previews" :key="w.weekNo" :value="w.weekNo" :label="`第 ${w.weekNo} 周`" />
         </el-select>
       </div>
@@ -719,10 +740,17 @@ const storedGrid = computed(() => buildGrid(storedGridKeys.value, storedGridDays
         :title="`第 ${currentPreview.weekNo} 周有 ${currentPreview.unmetSlots.length} 个时段人数不足，可通过手动调整补充`"
         :description="currentPreview.unmetSlots.map((u) => u.reason).join('；')"
       />
-      <el-table :data="previewGrid" border size="small">
-        <el-table-column prop="label" label="时段（按节次）" width="180" fixed="left" />
-        <el-table-column v-for="d in previewGridDays" :key="d" :label="GRID_DAY_LABELS[d]" min-width="110">
-          <template #default="{ row }">{{ row.cells[d] || '—' }}</template>
+      <el-table class="duty-grid" :data="previewGrid" border>
+        <el-table-column prop="label" label="节次" width="140" fixed="left" />
+        <el-table-column v-for="d in previewGridDays" :key="d" :label="GRID_DAY_LABELS[d]" min-width="98" align="center">
+          <template #default="{ row }">
+            <div v-if="row.cells[d].length" class="duty-chips">
+              <span v-for="(person, index) in row.cells[d]" :key="index" class="duty-person" :class="{ manual: person.manual }">
+                {{ person.name }}
+              </span>
+            </div>
+            <span v-else class="empty-preview">—</span>
+          </template>
         </el-table-column>
       </el-table>
 
@@ -785,47 +813,80 @@ const storedGrid = computed(() => buildGrid(storedGridKeys.value, storedGridDays
   </template>
 
   <!-- 已写入的排班表（S3：点击格子手动调整，FE-08） -->
-  <el-card class="card">
+  <el-card class="schedule-card stored-card">
     <template #header>
-      第 {{ weekNo }} 周排班表（已写入）——点击格子可手动调整
-      <el-tag size="small" type="info" style="margin-left: 8px">手动=老师指定 · 锁定=重排时保持</el-tag>
-      <span style="float: right">
-        <el-tooltip
-          :disabled="!adjustHistory.undoLabels.length"
-          :content="adjustHistory.undoLabels.join('\n')"
-          placement="bottom"
-        >
-          <el-button
-            size="small"
-            :disabled="!adjustHistory.canUndo"
-            :loading="undoingRedoing"
-            @click="undoRedo('undo')"
-            >撤销</el-button
+      <div class="schedule-bar">
+        <div class="schedule-heading">
+          <h2>第 {{ weekNo }} 周排班表</h2>
+          <p>{{ storedRows.length ? `已写入 ${storedRows.length} 条安排，点击班次可调整` : '本周暂无排班，点击空班次可添加' }}</p>
+        </div>
+        <div class="schedule-actions">
+          <el-select v-model="weekNo" class="week-select" aria-label="查看周次" @change="onWeekChange">
+            <el-option v-for="w in weekOptions" :key="w" :value="w" :label="`第 ${w} 周`" />
+          </el-select>
+          <el-tooltip
+            :disabled="!adjustHistory.undoLabels.length"
+            :content="adjustHistory.undoLabels.join('\n')"
+            placement="bottom"
           >
-        </el-tooltip>
-        <el-tooltip
-          :disabled="!adjustHistory.redoLabels.length"
-          :content="adjustHistory.redoLabels.join('\n')"
-          placement="bottom"
-        >
-          <el-button
-            size="small"
-            :disabled="!adjustHistory.canRedo"
-            :loading="undoingRedoing"
-            @click="undoRedo('redo')"
-            >重做</el-button
+            <el-button
+              size="small"
+              :disabled="!adjustHistory.canUndo"
+              :loading="undoingRedoing"
+              @click="undoRedo('undo')"
+              >撤销</el-button
+            >
+          </el-tooltip>
+          <el-tooltip
+            :disabled="!adjustHistory.redoLabels.length"
+            :content="adjustHistory.redoLabels.join('\n')"
+            placement="bottom"
           >
-        </el-tooltip>
-      </span>
+            <el-button
+              size="small"
+              :disabled="!adjustHistory.canRedo"
+              :loading="undoingRedoing"
+              @click="undoRedo('redo')"
+              >重做</el-button
+            >
+          </el-tooltip>
+        </div>
+      </div>
     </template>
-    <el-empty v-if="storedRows.length === 0" description="本周暂无排班记录，点击下方空班次可手动安排" :image-size="60" />
-    <el-table :data="storedGrid" border size="small">
-      <el-table-column prop="label" label="时段（按节次）" width="180" fixed="left" />
-      <el-table-column v-for="d in storedGridDays" :key="d" :label="GRID_DAY_LABELS[d]" min-width="110">
+    <div class="schedule-bar export-bar">
+      <div class="duty-key" aria-label="班次标记">
+        <span class="duty-person manual">手动安排</span>
+        <span><el-icon><Lock /></el-icon> 锁定安排</span>
+      </div>
+      <div class="schedule-actions">
+        <el-tooltip
+          content="导出时自动把值班人的联系电话填入排班表；只含电话这一项个人信息，不含学号 / QQ"
+          placement="top"
+        >
+          <el-switch v-model="exportIncludePhone" active-text="含电话" aria-label="导出时包含电话" />
+        </el-tooltip>
+        <el-button :icon="Download" :loading="exporting" @click="doExport">导出第 {{ weekNo }} 周排班</el-button>
+        <el-button :loading="exportingMulti" @click="doExportMultiWeek">导出多周工作簿</el-button>
+      </div>
+    </div>
+    <el-table class="duty-grid stored-grid" :data="storedGrid" border>
+      <el-table-column prop="label" label="节次" width="140" fixed="left" />
+      <el-table-column v-for="d in storedGridDays" :key="d" :label="GRID_DAY_LABELS[d]" min-width="98" align="center">
         <template #default="{ row }">
-          <span class="adjust-cell" @click="openAdjust(row.key, row.label, d)">
-            {{ row.cells[d] || '＋' }}
-          </span>
+          <button
+            type="button"
+            class="adjust-cell"
+            :class="{ 'empty-cell': !row.cells[d].length }"
+            :aria-label="dutyCellLabel(row.label, row.cells[d], d)"
+            @click="openAdjust(row.key, row.label, d)"
+          >
+            <span v-if="row.cells[d].length" class="duty-chips">
+              <span v-for="(person, index) in row.cells[d]" :key="index" class="duty-person" :class="{ manual: person.manual }">
+                {{ person.name }}<el-icon v-if="person.locked" aria-label="已锁定" role="img"><Lock /></el-icon>
+              </span>
+            </span>
+            <span v-else aria-hidden="true">＋</span>
+          </button>
         </template>
       </el-table-column>
     </el-table>
@@ -835,7 +896,6 @@ const storedGrid = computed(() => buildGrid(storedGridKeys.value, storedGridDays
   <ScheduleSnapshotsCard @restored="onSnapRestored" />
 
 
-  <!-- S3 手动调整对话框 -->
   <ManualAdjustDialog
     v-model="adjustVisible"
     :week-no="weekNo"
@@ -843,3 +903,97 @@ const storedGrid = computed(() => buildGrid(storedGridKeys.value, storedGridDays
     @changed="onAdjustChanged"
   />
 </template>
+
+<style scoped>
+.schedule-card { margin-bottom: 18px; }
+.schedule-bar, .schedule-actions, .preview-nav, .generation-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px 12px;
+}
+.schedule-bar { justify-content: space-between; }
+.schedule-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.schedule-heading h2, .schedule-heading p { margin: 0; }
+.schedule-heading h2 { font-size: 17px; line-height: 1.45; color: var(--el-text-color-primary); }
+.schedule-heading p, .control-label { font-size: 13px; color: var(--el-text-color-secondary); }
+.schedule-heading p { margin-top: 4px; font-weight: normal; }
+.control-label { white-space: nowrap; }
+.week-select { width: 110px; }
+.range-input { width: 88px; }
+.help-icon {
+  display: grid;
+  place-items: center;
+  min-width: 28px;
+  min-height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--el-text-color-regular);
+  cursor: help;
+  font-size: 16px;
+}
+.help-icon:hover { color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
+.generation-options, .progress-line, .incr-result { margin-top: 14px; }
+.generation-options { padding-top: 14px; border-top: 1px solid var(--el-border-color-lighter); }
+.save-preview { margin-left: auto; }
+.progress-line { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; font-size: 13px; }
+.progress-line .el-progress { flex: 1 1 170px; }
+.block { margin-block: 16px 12px; }
+.preview-card h4 { font-size: 14px; }
+.export-bar { margin-bottom: 12px; }
+.duty-key, .duty-key > span { display: inline-flex; align-items: center; gap: 5px; }
+.duty-key { flex-wrap: wrap; gap: 6px 12px; font-size: 12px; color: var(--el-text-color-regular); }
+.duty-grid { border-radius: 8px; overflow: hidden; }
+.duty-grid :deep(.el-table__header-wrapper th) { padding-block: 11px; }
+.duty-grid :deep(.el-table__body-wrapper td:first-child) { font-weight: 600; line-height: 1.45; }
+.duty-grid :deep(.el-table__body-wrapper td:not(:first-child) .cell) { padding-inline: 5px; }
+.stored-grid :deep(.el-table__body-wrapper td:not(:first-child)) { padding-block: 4px; }
+.duty-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
+.duty-person {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  max-width: 100%;
+  padding: 2px 6px;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 5px;
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-primary);
+  font-size: 12px;
+  line-height: 1.45;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.duty-person.manual {
+  color: var(--el-color-primary-dark-2);
+  border-color: var(--el-color-primary-light-7);
+  background: var(--el-color-primary-light-9);
+}
+.duty-person .el-icon { flex: none; }
+.adjust-cell {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-height: 42px;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--el-text-color-primary);
+  cursor: pointer;
+}
+.empty-cell { color: var(--el-text-color-secondary); font-size: 16px; }
+.empty-preview { color: var(--el-text-color-secondary); }
+.adjust-cell:hover {
+  border-color: var(--el-color-primary-light-7);
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary-dark-2);
+}
+.adjust-cell:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
+@media (max-width: 480px) {
+  .schedule-card :deep(.el-card__body), .schedule-card :deep(.el-card__header) { padding: 12px; }
+  .schedule-actions { gap: 8px; }
+  .save-preview { margin-left: 0; }
+}
+</style>

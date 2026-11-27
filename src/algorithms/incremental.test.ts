@@ -55,6 +55,56 @@ function makeBaseline(input: Parameters<typeof scheduleAll>[0], patch: (r: Basel
 }
 
 describe('增量重排（FE-13）', () => {
+  it('同一时段保留甲、移除乙并新增丙时，差异必须显示乙由丙替换', () => {
+    const input = { rules: rules({ weekEnd: 1, workdays: [1],
+      workSections: [{ start: 1, end: 1, label: '单节' }], minPerSlot: 2, maxPerSlot: 2,
+      minSectionsPerAssistant: 0, maxSectionsPerAssistant: 1 }),
+      assistants: [A(1), A(2), A(3)], courses: [course(2, 1, 1, 1)] }
+    const baseline: BaselineRow[] = [1, 2].map((assistantId) =>
+      ({ weekNo: 1, dayOfWeek: 1, slotKey: 'c1', assistantId, source: 'auto' }))
+    const result = incrementalSchedule(input, baseline, { inputsUnchanged: false })
+    expect(result.weeks[0].assignments.map((a) => a.assistantId)).toEqual([1, 3])
+    expect(result.diff.find((d) => d.assistantId === 2)).toMatchObject({
+      type: 'replaced', otherAssistantId: 3,
+    })
+  })
+
+  it('人数上限收紧只移除一人时，不能把原位保留者说成替换者', () => {
+    const input = { rules: rules({ weekEnd: 1, workdays: [1],
+      workSections: [{ start: 1, end: 1, label: '单节' }], minPerSlot: 1, maxPerSlot: 1,
+      minSectionsPerAssistant: 0, maxSectionsPerAssistant: 1 }),
+      assistants: [A(1), A(2)], courses: [] }
+    const baseline: BaselineRow[] = [1, 2].map((assistantId) =>
+      ({ weekNo: 1, dayOfWeek: 1, slotKey: 'c1', assistantId, source: 'auto' }))
+    const result = incrementalSchedule(input, baseline, { inputsUnchanged: false })
+    expect(result.weeks[0].assignments.map((a) => a.assistantId)).toEqual([1])
+    expect(result.diff.find((d) => d.assistantId === 2)?.type).toBe('removed')
+  })
+
+  it('同一时段净增人数补足缺口时，新增原因不能声称替换了原安排', () => {
+    const input = { rules: rules({ weekEnd: 1, workdays: [1],
+      workSections: [{ start: 1, end: 1, label: '单节' }], minPerSlot: 2, maxPerSlot: 2,
+      minSectionsPerAssistant: 0, maxSectionsPerAssistant: 1 }),
+      assistants: [A(1), A(2)], courses: [] }
+    const baseline: BaselineRow[] = [{ weekNo: 1, dayOfWeek: 1, slotKey: 'c1', assistantId: 1, source: 'auto' }]
+    const result = incrementalSchedule(input, baseline, { inputsUnchanged: false })
+    expect(result.weeks[0].assignments.map((a) => a.assistantId)).toEqual([1, 2])
+    expect(result.diff.find((d) => d.type === 'added')?.reason).not.toContain('替换')
+  })
+
+  it('同槽移除两人但只新增一人时，新人只能对应一次替换', () => {
+    const input = { rules: rules({ weekEnd: 1, workdays: [1],
+      workSections: [{ start: 1, end: 1, label: '单节' }], minPerSlot: 3, maxPerSlot: 3,
+      minSectionsPerAssistant: 0, maxSectionsPerAssistant: 1 }),
+      assistants: [A(1), A(2), A(3), A(4)], courses: [course(1, 1, 1, 1), course(2, 1, 1, 1)] }
+    const baseline: BaselineRow[] = [1, 2, 3].map((assistantId) =>
+      ({ weekNo: 1, dayOfWeek: 1, slotKey: 'c1', assistantId, source: 'auto' }))
+    const result = incrementalSchedule(input, baseline, { inputsUnchanged: false })
+    expect(result.weeks[0].assignments.map((a) => a.assistantId)).toEqual([3, 4])
+    expect(result.diff.filter((d) => d.type === 'replaced').map((d) => d.otherAssistantId)).toEqual([4])
+    expect(result.diff.filter((d) => d.type === 'removed')).toHaveLength(1)
+  })
+
   it.each([[1.5, 2], [1, 2.5], [Number.NaN, 2], [1, Number.POSITIVE_INFINITY]])(
     '目标周次必须为有限整数：%s~%s', (start, end) => {
       const input = { rules: rules(), assistants: [A(1)], courses: [] }

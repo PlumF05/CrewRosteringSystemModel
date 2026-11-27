@@ -42,6 +42,7 @@ const timetable = computed(() => {
       return {
         ...card,
         name,
+        tone: courseTone(name),
         location: locations.length > 1 ? `${locations.length} 个上课地点` : locations[0],
         experimentLabel,
         label: [name, experimentLabel, sections, ...locations].filter(Boolean).join('，'),
@@ -50,9 +51,16 @@ const timetable = computed(() => {
   }
 })
 const hasClasses = computed(() => timetable.value.days.some((day) => day.length))
-const palette = ['#dce8ff', '#e9e0fa', '#d7efea', '#f9e7cd', '#f5e0e8', '#e6edce']
+const palette = [
+  { fill: '#e6eeff', edge: '#6a88c1' },
+  { fill: '#eee8fb', edge: '#9176bb' },
+  { fill: '#e1f1ec', edge: '#5c9784' },
+  { fill: '#f8ebd8', edge: '#b88a52' },
+  { fill: '#f7e6ee', edge: '#b77a96' },
+  { fill: '#eef0dc', edge: '#8b9761' },
+]
 
-function courseColor(name: string) {
+function courseTone(name: string) {
   let hash = 0
   for (const char of name) hash = (Math.imul(hash, 31) + char.codePointAt(0)!) >>> 0
   return palette[hash % palette.length]
@@ -122,7 +130,8 @@ function finishRecordSelection() {
             gridRow: `${card.start} / ${card.end + 1}`,
             '--lane': card.lane,
             '--lanes': card.laneCount,
-            '--course-color': courseColor(card.name),
+            '--course-fill': card.tone.fill,
+            '--course-edge': card.tone.edge,
           }"
           :title="card.label"
           :aria-label="`${DAY_LABELS[day + 1]}，${card.label}`"
@@ -175,40 +184,54 @@ function finishRecordSelection() {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  margin-bottom: 12px;
+  padding: 3px 0 12px;
 }
 
-.week-toolbar .el-button { margin: 0; padding-inline: 10px; }
+.week-toolbar .el-button {
+  margin: 0;
+  padding-inline: 10px;
+  color: var(--crsm-ink, #243654);
+}
+.week-toolbar .el-button:disabled { color: var(--el-button-disabled-text-color); }
 .week-select { width: 112px; }
-.week-message { margin: 0; padding: 24px 12px; color: #526077; text-align: center; }
+.week-select :deep(.el-select__selected-item) { font-weight: 650; }
+.week-message {
+  margin: 0;
+  padding: 30px 12px;
+  border: 1px dashed var(--crsm-line, #e5eaf2);
+  border-radius: 9px;
+  background: #f8fafc;
+  color: var(--crsm-muted, #526077);
+  font-size: 13px;
+  text-align: center;
+}
 
 .timetable-scroll {
   container-type: inline-size;
   max-height: min(70vh, 760px);
   overflow: auto;
-  border: 1px solid #e1e6ef;
+  border: 1px solid var(--crsm-line, #e1e6ef);
   border-radius: 10px;
 }
 
 .timetable {
-  --section-height: clamp(36px, 3.8cqw, 44px);
-  --section-width: 56px;
-  --day-min-width: 98px;
-  --grid-line: #e8edf4;
+  --section-height: clamp(42px, 5.2cqw, 53px);
+  --section-width: 54px;
+  --day-min-width: 79px;
+  --grid-line: #e6ebf3;
   display: grid;
   grid-template-columns: var(--section-width) repeat(7, minmax(var(--day-min-width), 1fr));
   min-width: calc(var(--section-width) + 7 * var(--day-min-width));
-  color: #202f48;
-  font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  color: var(--crsm-ink, #243654);
 }
 
 .week-head {
   position: sticky;
   top: 0;
   z-index: 2;
-  padding: 9px 4px;
+  padding: 10px 4px;
   border-bottom: 1px solid var(--grid-line);
-  background: #f5f7fb;
+  background: #f1f4f9;
   font-size: 13px;
   font-weight: 650;
   text-align: center;
@@ -216,7 +239,7 @@ function finishRecordSelection() {
 
 .section-head, .section-axis { position: sticky; left: 0; }
 .section-head { z-index: 3; }
-.section-axis { z-index: 1; background: #f5f7fb; }
+.section-axis { z-index: 1; background: #f7f9fc; }
 
 .section-label {
   display: grid;
@@ -225,7 +248,7 @@ function finishRecordSelection() {
   height: var(--section-height);
   border-bottom: 1px solid var(--grid-line);
   font-size: 12px;
-  color: #4c5970;
+  color: var(--crsm-muted, #4c5970);
   white-space: nowrap;
 }
 
@@ -240,19 +263,21 @@ function finishRecordSelection() {
   ) #fff;
 }
 
-.week-head.weekend, .day-column.weekend { background-color: #f8f9fc; }
+.week-head.weekend { color: #4a5e82; background-color: #eaf0f9; }
+.day-column.weekend { background-color: #f8fafd; }
 
 .course-card {
   grid-column: 1;
   box-sizing: border-box;
-  width: calc(100% / var(--lanes) - 4px);
-  margin: 2px 0;
-  margin-inline-start: calc(100% / var(--lanes) * var(--lane) + 2px);
-  padding: 2px 6px;
+  width: calc(100% / var(--lanes) - 6px);
+  margin: 3px 0;
+  margin-inline-start: calc(100% / var(--lanes) * var(--lane) + 3px);
+  padding: 3px 5px;
   border: 0;
-  border-radius: 7px;
-  background: var(--course-color);
-  color: #202f48;
+  border-inline-start: 2px solid var(--course-edge);
+  border-radius: 5px;
+  background: var(--course-fill);
+  color: #243654;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -262,7 +287,7 @@ function finishRecordSelection() {
   cursor: pointer;
 }
 
-.course-card:hover { box-shadow: inset 0 0 0 1px #596e97; }
+.course-card:hover { box-shadow: inset 0 0 0 1px var(--course-edge); }
 .course-card:focus-visible, .timetable-scroll:focus-visible {
   outline: 2px solid var(--el-color-primary-dark-2);
   outline-offset: -2px;
@@ -275,7 +300,7 @@ function finishRecordSelection() {
   max-width: 100%;
 }
 
-.course-name { font-size: 13px; line-height: 17px; font-weight: 650; }
+.course-name { font-size: 13px; line-height: 16px; font-weight: 660; }
 .course-meta {
   display: flex;
   align-items: center;
@@ -294,7 +319,7 @@ function finishRecordSelection() {
   white-space: nowrap;
 }
 .course-location { font-size: 11px; line-height: 13px; color: #43536e; }
-.multi-section { padding: 5px 7px; }
+.multi-section { padding-block: 6px; }
 .multi-section .course-name {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -317,9 +342,10 @@ function finishRecordSelection() {
 
 .unplaced {
   margin-top: 12px;
-  padding: 10px 12px;
-  background: #fffaed;
+  padding: 12px 14px;
+  border: 1px solid #f2e5c7;
   border-radius: 8px;
+  background: #fffbf1;
 }
 
 .unplaced h3 { margin: 0; color: #805415; font-size: 13px; }

@@ -7,7 +7,7 @@
  *
  * 语义要点：
  * - 手动改课是"老师明确知道这条课存在"的动作：写入后按当前完整课程表重算四分类状态
- *   （全部可识别 → ready；含无法识别节次 → needs_review；删到 0 条 → confirmed_empty）；
+ *   （全部可识别 → ready；含无法识别节次 → needs_review；没有已排定或待定的课程 → confirmed_empty）；
  * - 影响分析只报告冲突与待核对。用户选择删除冲突排班时，按读取时的版本复核后删除。
  * - 周次文本沿用解析器的 parseWeekList（"1-4周,6-17周单周"），校验失败拒绝保存。
  */
@@ -53,12 +53,15 @@ export function validateCourseEdit(input: CourseEditInput): string[] {
 /** 事务内：按当前完整课程表重算该助理的课表状态 */
 async function recomputeStatus(assistantId: number): Promise<string> {
   const courses = await db.course.where('assistantId').equals(assistantId).toArray()
-  const status = deriveImportStatus(courses)
+  const assistant = await assistantRepo.get(assistantId)
+  const status = deriveImportStatus(courses, Boolean(assistant?.pendingTimeCourses?.length))
   await assistantRepo.update(assistantId, { timetableStatus: status })
   return status
 }
 
 function toRow(assistantId: number, input: CourseEditInput): Omit<Course, 'id'> {
+  const errors = validateCourseEdit(input)
+  if (errors.length) throw new Error(errors.join('；'))
   return {
     assistantId,
     courseNo: input.courseNo?.trim() ?? '',

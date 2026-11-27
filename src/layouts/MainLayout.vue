@@ -1,60 +1,60 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { ref, watch } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
 import { InfoFilled, Odometer, User, Reading, Setting, Calendar, Box, QuestionFilled } from '@element-plus/icons-vue'
 import HelpDrawer from '../components/HelpDrawer.vue'
 import { APP_META } from '../meta'
 
-// 布局组件：左侧固定菜单 + 右侧内容区。menu 的 router 模式开启后，
-// el-menu-item 的 index 直接作为路由路径使用。
-// 顶部右侧的"使用帮助"按钮全局可见，点击打开侧边帮助面板（关闭后回到原界面）。
-// 侧栏底部为版本 / 作者 / 仓库等元信息入口（"关于系统"）。
 const route = useRoute()
 const helpVisible = ref(false)
 const aboutVisible = ref(false)
+const main = ref<HTMLElement>()
+watch(() => route.path, () => main.value?.scrollTo(0, 0))
+const navigation = [
+  { to: '/', label: '仪表盘', icon: Odometer },
+  { to: '/assistants', label: '助理管理', icon: User },
+  { to: '/courses', label: '课程表管理', icon: Reading },
+  { to: '/config', label: '排班配置', icon: Setting },
+  { to: '/schedule', label: '排班表', icon: Calendar },
+  { to: '/data', label: '数据管理', icon: Box },
+]
 </script>
 
 <template>
   <el-container class="layout">
-    <el-aside width="216px" class="aside">
+    <el-aside class="aside">
       <div class="brand">
-        <div class="brand-mark">排</div>
-        <div class="brand-text">
+        <div class="brand-mark" aria-hidden="true"><span v-for="i in 4" :key="i" /></div>
+        <div class="brand-text rail-label">
           <div class="brand-name">行政办助理排班</div>
-          <div class="brand-sub">CRSM · 离线桌面版</div>
+          <div class="brand-sub">CRSM</div>
         </div>
       </div>
-      <el-menu router :default-active="route.path" class="menu">
-        <el-menu-item index="/"><el-icon><Odometer /></el-icon><span>仪表盘</span></el-menu-item>
-        <el-menu-item index="/assistants"><el-icon><User /></el-icon><span>助理管理</span></el-menu-item>
-        <el-menu-item index="/courses"><el-icon><Reading /></el-icon><span>课程表管理</span></el-menu-item>
-        <el-menu-item index="/config"><el-icon><Setting /></el-icon><span>排班配置</span></el-menu-item>
-        <el-menu-item index="/schedule"><el-icon><Calendar /></el-icon><span>排班表</span></el-menu-item>
-        <el-menu-item index="/data"><el-icon><Box /></el-icon><span>数据管理</span></el-menu-item>
-      </el-menu>
+      <nav aria-label="主导航" class="menu">
+        <RouterLink v-for="item in navigation" :key="item.to" :to="item.to" :title="item.label" class="menu-link">
+          <el-icon aria-hidden="true"><component :is="item.icon" /></el-icon>
+          <span class="rail-label">{{ item.label }}</span>
+        </RouterLink>
+      </nav>
       <div class="aside-footer">
-        <el-button link size="small" @click="aboutVisible = true">
-          <el-icon style="margin-right: 4px"><InfoFilled /></el-icon>
-          关于系统（{{ APP_META.version }}）
-        </el-button>
+        <button type="button" class="menu-link about-link" title="关于系统" @click="aboutVisible = true">
+          <el-icon aria-hidden="true"><InfoFilled /></el-icon>
+          <span class="rail-label">关于系统</span>
+        </button>
       </div>
     </el-aside>
-    <el-main class="main">
-      <div class="page-header">
-        <div>
-          <div class="page-title">{{ route.meta.title }}</div>
-          <div class="page-crumb">数据仅存本机 · 无网络传输</div>
-        </div>
-        <el-button :icon="QuestionFilled" round @click="helpVisible = true">使用帮助</el-button>
-      </div>
-      <router-view v-slot="{ Component }">
-        <transition name="fade-slide" mode="out-in">
-          <div :key="route.path" class="route-content">
-            <component :is="Component" />
+    <main ref="main" class="main">
+      <header class="page-header">
+        <div class="header-inner">
+          <h1 class="page-title">{{ route.meta.title }}</h1>
+          <div class="header-actions">
+            <span class="local-status" title="数据仅存本机">本机存储</span>
+            <el-button :icon="QuestionFilled" @click="helpVisible = true">使用帮助</el-button>
           </div>
-        </transition>
-      </router-view>
-    </el-main>
+        </div>
+      </header>
+      <div class="route-content"><router-view /></div>
+    </main>
   </el-container>
 
   <HelpDrawer v-model="helpVisible" />
@@ -88,80 +88,149 @@ const aboutVisible = ref(false)
 </template>
 
 <style scoped>
-.layout { height: 100vh; }
+.layout {
+  --workspace-gutter: clamp(16px, 2.75vw, 40px);
+  height: 100vh;
+}
 .aside {
+  --el-aside-width: 210px;
   display: flex;
   flex-direction: column;
-  border-right: none;
-  background: linear-gradient(180deg, #232a4d 0%, #1c2240 100%);
+  background: var(--crsm-rail);
+  padding: 0 12px;
+  box-sizing: border-box;
 }
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 18px 16px 14px;
+  gap: 11px;
+  margin: 0 2px 15px;
+  padding: 20px 6px 17px;
+  border-bottom: 1px solid #344761;
   color: #fff;
 }
 .brand-mark {
-  width: 38px; height: 38px;
-  border-radius: 10px;
-  display: flex; align-items: center; justify-content: center;
-  font-weight: 700; font-size: 17px;
-  color: #fff;
-  background: linear-gradient(135deg, #4f6ef2, #7a5cf0);
-  box-shadow: 0 4px 12px rgba(79, 110, 242, 0.4);
+  width: 37px;
+  height: 37px;
+  border-radius: 9px;
+  display: grid;
+  grid-template-columns: repeat(2, 7px);
+  grid-template-rows: repeat(2, 7px);
+  place-content: center;
+  gap: 3px;
+  background: #dce6ff;
   flex: none;
 }
-.brand-name { font-weight: 600; font-size: 14.5px; letter-spacing: 0.5px; }
-.brand-sub { font-size: 11px; opacity: 0.55; margin-top: 2px; }
+.brand-mark span { background: #4561a6; border-radius: 2px; }
+.brand-mark span:nth-child(2) { background: #8096d2; }
+.brand-mark span:nth-child(3) { background: #a5b5e0; }
+.brand-name { font-weight: 650; font-size: 14px; line-height: 1.4; }
+.brand-sub { color: #b6c8e4; font-size: 12px; margin-top: 3px; }
 .menu {
-  flex: 1;
-  border-right: none;
-  background: transparent;
-  --el-menu-bg-color: transparent;
-  --el-menu-text-color: #b6bdd9;
-  --el-menu-hover-bg-color: rgba(255, 255, 255, 0.07);
-  --el-menu-active-color: #ffffff;
-  --el-menu-hover-text-color: #ffffff;
+  display: grid;
+  gap: 4px;
 }
-.menu :deep(.el-menu-item.is-active) {
-  background: linear-gradient(90deg, rgba(79, 110, 242, 0.9), rgba(79, 110, 242, 0.55));
-  border-radius: 8px;
-  margin: 2px 8px;
-}
-.menu :deep(.el-menu-item) {
-  border-radius: 8px;
-  margin: 2px 8px;
-  height: 44px;
-}
-.aside-footer {
-  padding: 10px 16px;
-  color: #8b93b8;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-}
-.aside-footer :deep(.el-button) { color: #8b93b8; }
-.aside-footer :deep(.el-button:hover) { color: #ffffff; }
-.main { background: var(--el-bg-page); }
-.page-header {
+.menu-link {
+  position: relative;
   display: flex;
   align-items: center;
+  gap: 11px;
+  min-height: 41px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: #c7d5e9;
+  font: inherit;
+  font-size: 13px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.menu-link .el-icon { font-size: 17px; flex: none; }
+.menu-link:hover { color: #fff; background: #263c57; }
+.menu-link:focus-visible { outline-color: #b4caff; outline-offset: 1px; }
+.menu-link.router-link-exact-active {
+  color: #fff;
+  background: #324b70;
+  border-color: #405b82;
+  font-weight: 650;
+}
+.menu-link.router-link-exact-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  inset-block: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: #b7caff;
+}
+.aside-footer { margin-top: auto; padding: 12px 0; }
+.about-link { width: 100%; background: transparent; cursor: pointer; }
+.main { flex: 1; min-width: 0; overflow: auto; background: var(--el-bg-page); }
+.page-header {
+  background: var(--crsm-surface);
+  border-bottom: 1px solid var(--crsm-line);
+}
+.header-inner, .route-content {
+  max-width: 1540px;
+  margin-inline: auto;
+  padding-inline: var(--workspace-gutter);
+}
+.header-inner, .header-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.header-inner {
   justify-content: space-between;
-  margin-bottom: 16px;
+  min-height: 73px;
 }
+.route-content { padding-block: var(--workspace-gutter) 32px; }
 .page-title {
-  font-size: 19px;
-  font-weight: 700;
-  letter-spacing: 0.3px;
+  font-size: clamp(21px, 2.25vw, 27px);
+  font-weight: 720;
+  line-height: 1.25;
+  color: var(--crsm-ink);
+  margin: 0;
 }
-.page-crumb {
+.local-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
-  color: var(--el-text-color-secondary);
-  margin-top: 3px;
+  color: var(--crsm-muted);
+  white-space: nowrap;
 }
+.local-status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #3b9277; }
 .about-name {
   font-weight: 600;
   margin-bottom: 10px;
 }
 .about-version { margin-left: 6px; }
 .about-muted { color: var(--el-text-color-secondary); }
+.about a { overflow-wrap: anywhere; }
+
+@media (max-width: 980px) {
+  .aside { --el-aside-width: 64px; padding-inline: 8px; }
+  .brand { justify-content: center; margin-inline: 0; padding-inline: 0; }
+  .menu-link { justify-content: center; padding-inline: 0; }
+  .rail-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+@media (max-width: 500px) {
+  .layout { flex-direction: column; }
+  .aside { --el-aside-width: 100%; flex-direction: row; justify-content: space-between; gap: 5px; }
+  .brand { display: none; }
+  .menu { grid-template-columns: repeat(6, minmax(0, 1fr)); flex: 1; gap: 2px; }
+  .menu-link { min-height: 35px; }
+  .aside-footer { padding: 0; margin: 0; }
+  .about-link { width: 32px; }
+  .header-inner { min-height: 59px; }
+  .local-status { display: none; }
+}
 </style>

@@ -40,6 +40,8 @@ export interface Assistant {
    * 非索引字段，无需数据库版本升级。
    */
   timetableStatus?: 'ready' | 'confirmed_empty' | 'needs_review'
+  /** 学院课表待定区内的课程原文。没有排定具体时段，单独展示。 */
+  pendingTimeCourses?: string[]
   createdAt: string
   updatedAt: string
 }

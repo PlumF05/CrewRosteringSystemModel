@@ -30,9 +30,9 @@ interface SampleSpec {
 }
 
 const SAMPLES: SampleSpec[] = [
-  { file: '示例学生A.xlsx', studentName: '示例学生A', studentNo: '2026000001', courses: 42, problems: 2 },
-  { file: '示例学生B.xlsx', studentName: '示例学生B', studentNo: '2026000002', courses: 48, problems: 2 },
-  { file: '示例学生C.xlsx', studentName: '示例学生C', studentNo: '2026000003', courses: 41, problems: 1 },
+  { file: '示例学生A.xlsx', studentName: '示例学生A', studentNo: '2026000001', courses: 42, problems: 0 },
+  { file: '示例学生B.xlsx', studentName: '示例学生B', studentNo: '2026000002', courses: 48, problems: 0 },
+  { file: '示例学生C.xlsx', studentName: '示例学生C', studentNo: '2026000003', courses: 41, problems: 0 },
 ]
 
 const missing = SAMPLES.filter((s) => !existsSync(resolve(SAMPLES_DIR, s.file)))
@@ -160,11 +160,13 @@ describeSamples('parseTimetableWorkbook（脱敏样例集成测试）', () => {
       expect(sun!.weekRanges).toEqual([[2, 2]])
     })
 
-    it('未确定时间的课程进入 problems，且不污染课程列表', () => {
-      const p = r().problems
-      expect(p.some((x) => x.text.includes('操作系统课程设计'))).toBe(true)
-      expect(p.some((x) => x.text.includes('编译原理课程设计'))).toBe(true)
-      expect(p.every((x) => x.reason && x.text)).toBe(true)
+    it('提取待定课程，学生表头与待定区标签不是课程', () => {
+      const pending = r().pendingTimeCourses
+      expect(pending).toHaveLength(2)
+      expect(pending.some((text) => text.includes('操作系统课程设计'))).toBe(true)
+      expect(pending.some((text) => text.includes('编译原理课程设计'))).toBe(true)
+      expect(resultOf(SAMPLES[1]).pendingTimeCourses).toHaveLength(2)
+      expect(resultOf(SAMPLES[2]).pendingTimeCourses).toEqual([])
     })
 
     it('无个人信息泄漏：姓名为占位符，课程数据不含手机号、邮箱、QQ', () => {

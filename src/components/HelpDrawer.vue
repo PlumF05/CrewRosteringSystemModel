@@ -165,9 +165,10 @@ const activeNames = ref<string[]>(["quick"]);
           <ul class="items">
             <li><b>导入</b>：仅支持学院网格 xlsx。按学号归档，再次导入会替换该生课程，保留已有电话、QQ 和班级。</li>
             <li><b>批量</b>：每批最多 50 份、每份 10 MB。同批重复文件会跳过，同一学号已有成功结果时拒绝用另一份覆盖。</li>
-            <li><b>查看与编辑</b>：在「已存储的课程表」选择助理，切换周次查看，实验课带标记。点击课程卡片编辑；卡片含多条记录时先选一条。「全部课程」可看完整列表。</li>
+            <li><b>查看与编辑</b>：在「查看课程表」选择助理，切换周次。实验课带标记，点击课程卡片可编辑。「全部课程」可看完整列表。</li>
             <li><b>处理冲突</b>：选中助理后查看其当前课程与已保存排班的冲突。可删除列出的冲突排班，或去排班表重新生成；无法识别的节次需先核对。</li>
             <li><b>课表状态</b>：「未导入」「待核对」者不参与自动排班。确实无课时，在「助理管理」点「确认无课」。</li>
+            <li><b>上课时间暂未确定</b>：这类课程单独列出，助理可参与排班。时间确定后可重新导入最新课表。</li>
             <li><b>助理资料</b>：联系方式、个人节数在「助理管理」修改。删除助理会同时删除其课程和排班，请先导出 JSON 备份。</li>
           </ul>
         </el-collapse-item>
@@ -218,7 +219,21 @@ const activeNames = ref<string[]>(["quick"]);
 
 <style scoped>
 .help {
-  padding: 0 4px;
+  padding: 0 2px;
+}
+.help :deep(.el-collapse-item__header) {
+  min-height: 46px;
+  height: auto;
+  padding-inline: 10px;
+  color: var(--crsm-ink);
+}
+.help :deep(.el-collapse-item__header.is-active) {
+  background: var(--el-fill-color-lighter);
+  border-radius: 7px 7px 0 0;
+}
+.help :deep(.el-collapse-item__content) {
+  padding: 12px 12px 14px;
+  font-size: 13px;
 }
 .steps {
   margin: 0;

@@ -2,7 +2,7 @@
  * 课表提交状态四分类（S1，2026-10-26，计划 §5.2 / FE-02）。
  *
  * 语义（严格区分，不能互相冒充）：
- * - ready           已导入课表，且全部节次可在"节次序号轴"上识别 → 可参与排班
+ * - ready           已导入课表，已排定的课程节次可识别，明确待定的课程不占时段 → 可参与排班
  * - confirmed_empty 已显式确认无课（导入空课表，或老师在界面确认）→ 可参与排班
  * - needs_review    已导入课表，但存在无法识别的节次 → **不参与排班**，等待人工核对
  * - missing         从未导入课表 → **不参与排班**（"未提交课表不等于全天空闲"）
@@ -56,14 +56,15 @@ export const TIMETABLE_STATUS_LABEL: Record<TimetableStatus, string> = {
 
 /**
  * 导入完成时推导应持久化的状态：
- * - 空课表 → confirmed_empty（导入的文件本身就是"无课"的证据）
+ * - 没有课程（含待定课程）→ confirmed_empty
  * - 任一课程节次无法在序号轴上识别 → needs_review（P05：不能当"安全"）
  * - 否则 → ready
  */
 export function deriveImportStatus(
   courses: Array<Pick<import('../utils/courseParser').ParsedCourse, 'sectionText'>>,
+  hasPendingTimeCourses = false,
 ): TimetableStatusRecord {
-  if (courses.length === 0) return 'confirmed_empty'
+  if (courses.length === 0 && !hasPendingTimeCourses) return 'confirmed_empty'
   return courses.some((c) => sectionOrdinalRange(c.sectionText) === null)
     ? 'needs_review'
     : 'ready'

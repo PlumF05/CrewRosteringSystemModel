@@ -85,7 +85,9 @@ function validAssistant(v: Record<string, unknown>): boolean {
     optionalCount(v.customMinSections) && optionalCount(v.customMaxSections) &&
     validateAssistantOverrides([{ id: v.id as number, name: v.name,
       minSections: v.customMinSections as number | undefined, maxSections: v.customMaxSections as number | undefined }]).length === 0 &&
-    (v.timetableStatus === undefined || ['ready', 'confirmed_empty', 'needs_review'].includes(v.timetableStatus as string))
+    (v.timetableStatus === undefined || ['ready', 'confirmed_empty', 'needs_review'].includes(v.timetableStatus as string)) &&
+    (v.pendingTimeCourses === undefined ||
+      (Array.isArray(v.pendingTimeCourses) && v.pendingTimeCourses.every(entry => text(entry) && entry.trim().length > 0)))
 }
 
 function validCourse(v: Record<string, unknown>): boolean {
@@ -293,9 +295,10 @@ export async function restoreBackup(json: string): Promise<RestoreResult> {
           config: curConfig,
         },
       })
-      const oldCopies = await db.recovery_backup.orderBy('createdAt').toArray()
-      if (oldCopies.length > 5) {
-        await db.recovery_backup.bulkDelete(oldCopies.slice(0, oldCopies.length - 5).map((x) => x.id!))
+      // 自增主键按实际写入顺序淘汰；系统时钟回拨时不能把刚创建的安全副本当作“最旧”。
+      const copyIds = await db.recovery_backup.toCollection().primaryKeys()
+      if (copyIds.length > 5) {
+        await db.recovery_backup.bulkDelete(copyIds.slice(0, copyIds.length - 5))
       }
       await db.assistant.clear()
       await db.course.clear()

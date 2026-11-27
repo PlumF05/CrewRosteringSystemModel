@@ -12,9 +12,8 @@
  *
  * 每个文件的落库沿用 importTimetableForStudent 的单事务原子语义（V-011）。
  */
-import { importTimetableForStudent } from './importService'
-import { parseTimetableWorkbook } from '../utils/courseParser'
-import { deriveImportStatus } from '../algorithms/timetableStatus'
+import { importParsedTimetable } from './importService'
+import type { TimetableParseResult } from '../utils/courseParser'
 
 export interface BatchFileInput {
   fileName: string
@@ -40,6 +39,7 @@ export interface BatchItemResult {
   studentNo?: string
   action?: 'created' | 'updated'
   courseCount?: number
+  pendingTimeCourseCount?: number
   timetableStatus?: string
 }
 
@@ -58,11 +58,6 @@ function contentHash(data: Uint8Array): string {
   return `${data.length.toString(16)}-${h.toString(16)}`
 }
 
-/** 单文件身份推导（与 CoursesView 单文件路径同一规则） */
-function deriveIdentity(courses: Array<{ identity?: string }>): 'undergrad' | 'graduate' {
-  return courses.some((c) => c.identity === 'graduate') ? 'graduate' : 'undergrad'
-}
-
 function oversized(fileName: string, bytes: number): BatchItemResult {
   return { fileName, status: 'failed',
     message: `文件过大（${(bytes / 1024 / 1024).toFixed(1)} MB > 上限 ${BATCH_LIMITS.maxFileBytes / 1024 / 1024} MB）` }
@@ -75,6 +70,7 @@ export async function importTimetableBatch(
   if (files.length > BATCH_LIMITS.maxFiles) {
     throw new Error(`单次批量最多 ${BATCH_LIMITS.maxFiles} 个文件（当前 ${files.length} 个），请分批导入`)
   }
+  const { parseTimetableWorkbook } = await import('../utils/courseParser')
 
   const seenHash = new Map<string, string>() // 摘要 → 首次出现的文件名
   const ownerByStudentNo = new Map<string, string>() // 学号 → 首次成功导入的文件名
@@ -113,7 +109,7 @@ export async function importTimetableBatch(
     seenHash.set(hash, f.fileName)
 
     // 解析：损坏/非课程表文件只影响自己
-    let parsed: ReturnType<typeof parseTimetableWorkbook>
+    let parsed: TimetableParseResult
     try {
       parsed = parseTimetableWorkbook(data)
     } catch (e) {
@@ -121,15 +117,6 @@ export async function importTimetableBatch(
         fileName: f.fileName,
         status: 'failed',
         message: e instanceof Error ? `无法解析：${e.message}` : '文件损坏或不是有效的 xlsx',
-      })
-      continue
-    }
-
-    if (!parsed.studentNo || !parsed.studentName) {
-      results.push({
-        fileName: f.fileName,
-        status: 'failed',
-        message: '未识别到"学生：姓名(学号)"，无法自动归属',
       })
       continue
     }
@@ -146,24 +133,22 @@ export async function importTimetableBatch(
     }
 
     try {
-      const outcome = await importTimetableForStudent({
-        studentName: parsed.studentName,
-        studentNo: parsed.studentNo,
-        identity: deriveIdentity(parsed.courses),
-        courses: parsed.courses,
-      })
+      const outcome = await importParsedTimetable(parsed)
       ownerByStudentNo.set(parsed.studentNo, f.fileName)
-      const status = outcome.timetableStatus ?? deriveImportStatus(parsed.courses)
+      const status = outcome.timetableStatus
       const statusText =
         status === 'needs_review' ? '（含待核对节次）' : status === 'confirmed_empty' ? '（确认无课）' : ''
+      const pendingText = outcome.pendingTimeCourseCount
+        ? `，另有 ${outcome.pendingTimeCourseCount} 条待定课程不占用时段` : ''
       results.push({
         fileName: f.fileName,
         status: 'ok',
-        message: `${outcome.action === 'created' ? '新建助理' : '更新已有助理'}，导入 ${outcome.courseCount} 条课程${statusText}`,
+        message: `${outcome.action === 'created' ? '新建助理' : '更新已有助理'}，导入 ${outcome.courseCount} 条已排定课程${statusText}${pendingText}`,
         studentName: parsed.studentName,
         studentNo: parsed.studentNo,
         action: outcome.action,
         courseCount: outcome.courseCount,
+        pendingTimeCourseCount: outcome.pendingTimeCourseCount,
         timetableStatus: status,
       })
     } catch (e) {
@@ -171,7 +156,8 @@ export async function importTimetableBatch(
         fileName: f.fileName,
         status: 'failed',
         message: e instanceof Error ? `导入失败：${e.message}` : '导入失败',
-        studentNo: parsed.studentNo,
+        studentName: parsed.studentName || undefined,
+        studentNo: parsed.studentNo || undefined,
       })
     }
   }

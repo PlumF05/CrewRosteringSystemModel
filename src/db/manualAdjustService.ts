@@ -74,6 +74,8 @@ export function previewManualPlacement(input: ManualAdjustContext, placement: Ma
   const notices: string[] = []
   const assistant = input.assistants.find(a => a.id === next.assistantId)
   if (assistant) {
+    const pendingCount = assistant.pendingTimeCourses?.length ?? 0
+    if (pendingCount) notices.push(`该助理有 ${pendingCount} 条上课时间暂未确定的课程，请在时间确定后更新课表`)
     const status = timetableStatusOf(assistant, input.courses.some(c => c.assistantId === next.assistantId))
     if (!isSchedulableStatus(status)) {
       notices.push(status === 'missing' ? '未导入课表（未确认无课），请人工核对该助理是否可值班' : '课表含无法识别节次，待核对')

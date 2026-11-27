@@ -13,22 +13,22 @@
  * 2. 组件只保留"解析 → 调用 → 展示"，符合项目既有的分层纪律（UI 不直接编排数据库）；
  * 3. 将来若改为"增量导入"或加入冲突策略，只改这一处。
  *
- * 注意：调用方必须已校验 studentName / studentNo 非空——缺少学生标识时无法自动归属，
- * 属于"不该落库"的情形，由调用方直接报错中止。
+ * 文件导入统一通过 importParsedTimetable 校验。课程网格与待定区同时更新。
  */
 import { assistantRepo, courseRepo, operationLogRepo } from './repositories'
 import { db } from './database'
 import type { Course, Identity } from './schema'
-import type { ParsedCourse } from '../utils/courseParser'
+import type { ParsedCourse, TimetableParseResult } from '../utils/courseParser'
 import { deriveImportStatus, type TimetableStatusRecord } from '../algorithms/timetableStatus'
 import { withDataRevision } from './dataRevision'
 
 export interface ImportTimetableInput {
   studentName: string
   studentNo: string
-  /** 身份类型：由课程条目的（本）/（研）标记推导 */
-  identity: Identity
+  /** 身份无法从课表推导时，沿用已有档案，新建档案默认为本科生。 */
+  identity?: Identity
   courses: ParsedCourse[]
+  pendingTimeCourses?: string[]
 }
 
 export interface ImportTimetableResult {
@@ -38,10 +38,27 @@ export interface ImportTimetableResult {
   /** 更新分支下，姓名 / 身份类型是否真的发生了变化（用于结果报告） */
   nameChanged: boolean
   identityChanged: boolean
+  identity: Identity
   /** 写入的课程条数 */
   courseCount: number
+  pendingTimeCourseCount: number
   /** 本次导入推导出的课表状态（S1 四分类，已持久化到助理档案） */
   timetableStatus: TimetableStatusRecord
+}
+
+/** 单文件与批量导入共享的归属、有效课程与身份判定。 */
+export async function importParsedTimetable(parsed: TimetableParseResult): Promise<ImportTimetableResult> {
+  const { studentName, studentNo, courses, pendingTimeCourses, problems } = parsed
+  if (!studentName || !studentNo) throw new Error('未识别到“学生：姓名(学号)”，无法自动归属')
+  if (!courses.length && (!pendingTimeCourses.length || problems.length)) {
+    throw new Error('未解析出任何课程，未修改原数据；请确认文件格式，确实无课可在助理管理中确认')
+  }
+
+  const taggedGraduate = pendingTimeCourses.some(text => /^[（(]研[）)]/.test(text))
+  const taggedUndergrad = pendingTimeCourses.some(text => /^[（(]本[）)]/.test(text))
+  const identity = courses.some(course => course.identity === 'graduate') || taggedGraduate
+    ? 'graduate' : courses.length || taggedUndergrad ? 'undergrad' : undefined
+  return importTimetableForStudent({ studentName, studentNo, identity, courses, pendingTimeCourses })
 }
 
 /** ParsedCourse → Course 落库模型：只写数据模型声明的字段，丢弃解析器的调试字段 sourceText */
@@ -73,59 +90,63 @@ function toCourseRow(assistantId: number, c: ParsedCourse): Omit<Course, 'id'> {
 export async function importTimetableForStudent(
   input: ImportTimetableInput,
 ): Promise<ImportTimetableResult> {
-  const { studentName, studentNo, identity, courses } = input
-  // 事务外预计算：课程行与状态推导不碰数据库，失败在这里就已拦截
-  const timetableStatus = deriveImportStatus(courses)
+  const { studentName, studentNo, courses, pendingTimeCourses = [] } = input
+  // 课表状态只依赖本次导入的数据。
+  const timetableStatus = deriveImportStatus(courses, pendingTimeCourses.length > 0)
 
   const { result } = await withDataRevision(
     null,
     [db.assistant, db.course, db.operation_log],
     async () => {
-    const existing = await assistantRepo.findByStudentNo(studentNo)
+      const existing = await assistantRepo.findByStudentNo(studentNo)
+      const identity = input.identity ?? existing?.identity ?? 'undergrad'
 
-    let assistantId: number
-    let action: ImportTimetableResult['action']
-    let nameChanged = false
-    let identityChanged = false
+      let assistantId: number
+      let action: ImportTimetableResult['action']
+      let nameChanged = false
+      let identityChanged = false
 
-    if (existing) {
-      // ---------- 情况一：已存在 → 更新其信息 ----------
-      nameChanged = existing.name !== studentName
-      identityChanged = existing.identity !== identity
-      if (nameChanged || identityChanged) {
-        await assistantRepo.update(existing.id!, { name: studentName, identity })
-        await operationLogRepo.add('assistant.update', {
-          studentNo,
-          name: studentName,
-          via: 'course-import',
-          changed: { name: nameChanged, identity: identityChanged },
-        })
+      if (existing) {
+        nameChanged = existing.name !== studentName
+        identityChanged = existing.identity !== identity
+        if (nameChanged || identityChanged) {
+          await assistantRepo.update(existing.id!, { name: studentName, identity })
+          await operationLogRepo.add('assistant.update', {
+            studentNo,
+            name: studentName,
+            via: 'course-import',
+            changed: { name: nameChanged, identity: identityChanged },
+          })
+        }
+        assistantId = existing.id!
+        action = 'updated'
+      } else {
+        assistantId = await assistantRepo.add({ name: studentName, studentNo, identity })
+        await operationLogRepo.add('assistant.add', { studentNo, name: studentName, via: 'course-import' })
+        action = 'created'
       }
-      assistantId = existing.id!
-      action = 'updated'
-    } else {
-      // ---------- 情况二：不存在 → 直接新建 ----------
-      assistantId = await assistantRepo.add({ name: studentName, studentNo, identity })
-      await operationLogRepo.add('assistant.add', { studentNo, name: studentName, via: 'course-import' })
-      action = 'created'
-    }
 
-    // ---------- 共同出口：整体替换该助理的课程表（幂等）----------
-    await courseRepo.replaceForAssistant(
-      assistantId,
-      courses.map((c) => toCourseRow(assistantId, c)),
-    )
-    // S1（2026-10-26）四分类：导入即推导课表状态并持久化
-    await assistantRepo.update(assistantId, { timetableStatus })
-    await operationLogRepo.add('course.import', {
-      studentNo,
-      studentName,
-      count: courses.length,
-      assistantAction: action,
-      timetableStatus,
-    })
+      await courseRepo.replaceForAssistant(
+        assistantId,
+        courses.map((c) => toCourseRow(assistantId, c)),
+      )
+      await assistantRepo.update(assistantId, {
+        timetableStatus,
+        pendingTimeCourses: pendingTimeCourses.length ? pendingTimeCourses : undefined,
+      })
+      await operationLogRepo.add('course.import', {
+        studentNo,
+        studentName,
+        count: courses.length,
+        pendingTimeCourseCount: pendingTimeCourses.length,
+        assistantAction: action,
+        timetableStatus,
+      })
 
-    return { assistantId, action, nameChanged, identityChanged, courseCount: courses.length, timetableStatus }
+      return {
+        assistantId, action, nameChanged, identityChanged, identity,
+        courseCount: courses.length, pendingTimeCourseCount: pendingTimeCourses.length, timetableStatus,
+      }
     },
   )
   return result

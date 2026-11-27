@@ -153,6 +153,15 @@ function diffWeek(
   const out: DiffEntry[] = []
   const beforeMap = new Map(before.map((r) => [rowKey(r), r]))
   const afterMap = new Map(after.map((a) => [rowKey(a), a]))
+  // 只有本次真正新增的人才能与移除项配对；保留者不能被误报为替换者。
+  // 每个新增项最多匹配一次，避免同槽减少多人时重复指向同一位新人。
+  const addedBySlot = new Map<string, Assignment[]>()
+  for (const [key, a] of afterMap) {
+    if (beforeMap.has(key)) continue
+    const slot = `${a.dayOfWeek}|${a.slotKey}`
+    addedBySlot.set(slot, [...(addedBySlot.get(slot) ?? []), a])
+  }
+  const pairedAdditions = new Set<string>()
   const rejectedByPos = new Map(
     rejected.filter((k) => (k.weekNo ?? weekNo) === weekNo).map((k) => [
       `${k.dayOfWeek}|${k.slotKey}|${k.assistantId}`,
@@ -167,10 +176,9 @@ function diffWeek(
       const rej = rejectedByPos.get(k)
       const [day, slot, aid] = k.split('|')
       // 同时段是否换人了（替换）
-      const replacement = after.find(
-        (a) => a.dayOfWeek === Number(day) && a.slotKey === slot && a.assistantId !== Number(aid),
-      )
+      const replacement = addedBySlot.get(`${day}|${slot}`)?.shift()
       if (replacement) {
+        pairedAdditions.add(rowKey(replacement))
         out.push({
           type: 'replaced',
           weekNo,
@@ -194,16 +202,15 @@ function diffWeek(
   }
   for (const [k, a] of afterMap) {
     if (!beforeMap.has(k)) {
-      const hadSomeone = before.some((r) => r.dayOfWeek === a.dayOfWeek && r.slotKey === a.slotKey)
       out.push({
         type: 'added',
         weekNo,
         dayOfWeek: a.dayOfWeek,
         slotKey: a.slotKey,
         assistantId: a.assistantId,
-        reason: hadSomeone
+        reason: pairedAdditions.has(k)
           ? '替换原安排后补入（见同时段 replaced 条目原因）'
-          : '该时段此前缺员/无人，本次补入',
+          : '该时段新增安排，补充值班人手',
       })
     }
   }

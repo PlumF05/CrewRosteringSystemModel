@@ -18,10 +18,11 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
+import { Plus, Upload } from "@element-plus/icons-vue";
 import WeeklyTimetable from "../components/WeeklyTimetable.vue";
 import { assistantRepo, courseRepo } from "../db/repositories";
 import { StaleDataError } from "../db/dataRevision";
-import { importTimetableForStudent } from "../db/importService";
+import { importParsedTimetable } from "../db/importService";
 import { importTimetableBatch, type BatchFileSource, type BatchItemResult } from "../db/batchImportService";
 import {
   addCourse,
@@ -34,11 +35,8 @@ import {
   type CourseEditInput,
 } from "../db/courseService";
 import type { Assistant, Course, Identity } from "../db/schema";
-import {
-  parseTimetableWorkbook,
-  type ParseProblem,
-  type ParsedCourse,
-} from "../utils/courseParser";
+import type { ParseProblem, ParsedCourse } from "../utils/courseParser";
+import { DAY_LABELS } from "../utils/scheduleGrid";
 import { formatWeekRanges } from "../utils/weekParser";
 import { isTauri, openXlsxMultiple } from "../utils/fileAccess";
 import { IDENTITY_LABEL } from "../utils/dict";
@@ -68,6 +66,7 @@ interface ImportOutcome {
   identityChanged: boolean;
   semester: string;
   courses: ParsedCourse[];
+  pendingTimeCourseCount: number;
   problems: ParseProblem[];
 }
 const lastImport = ref<ImportOutcome | null>(null);
@@ -76,6 +75,7 @@ const impact = ref<CourseChangeImpact>();
 const impactLoadFailed = ref(false);
 let impactRequest = 0;
 const selectedAssistant = computed(() => assistants.value.find((assistant) => assistant.id === viewAssistantId.value));
+const pendingTimeCourses = computed(() => selectedAssistant.value?.pendingTimeCourses ?? []);
 const conflicts = computed(() => impact.value?.conflicts ?? []);
 const needsReview = computed(() => impact.value?.needsReview ?? []);
 const clearing = ref(false);
@@ -84,13 +84,6 @@ const ACTION_TEXT: Record<ImportOutcome["action"], string> = {
   created: "新建助理",
   updated: "更新已有助理",
 };
-
-/** 身份推导：课程条目出现（研）即研究生，否则本科生（与（本）/（研）标记一致） */
-function deriveIdentity(courses: ParsedCourse[]): Identity {
-  return courses.some((c) => c.identity === "graduate")
-    ? "graduate"
-    : "undergrad";
-}
 
 async function refreshAssistants() {
   assistants.value = await assistantRepo.list();
@@ -309,6 +302,7 @@ const batchDialogVisible = ref(false);
 /** 惰性读取：逐文件取内容、处理完即释放（计划 §8：不同时读取无限文件） */
 async function runBatch(files: BatchFileSource[]) {
   importing.value = true;
+  lastImport.value = null;
   try {
     const results = await importTimetableBatch(files);
     batchResults.value = results;
@@ -334,37 +328,20 @@ async function handleBuffer(buf: ArrayBuffer) {
   importing.value = true;
   lastImport.value = null;
   try {
+    const { parseTimetableWorkbook } = await import("../utils/courseParser");
     const result = parseTimetableWorkbook(new Uint8Array(buf));
-
-    if (result.courses.length === 0) {
-      ElMessage.error("未解析出任何课程，请确认文件是学院标准课程表");
-      return;
-    }
-    // 姓名 + 学号是"自动归属"的唯一依据，缺失就无法自动建档/更新 —— 直接报错、不落库
-    if (!result.studentNo || !result.studentName) {
-      ElMessage.error('未识别到"学生：姓名(学号)"，无法自动归属，本次不导入');
-      return;
-    }
-
-    // 建档 / 更新 + 导入课程表：两种情况的分支逻辑在 db/importService 内收口，
-    // 组件只负责编排与展示（分层纪律：UI 不直接编排数据库）
-    const identity = deriveIdentity(result.courses);
-    const outcome = await importTimetableForStudent({
-      studentName: result.studentName,
-      studentNo: result.studentNo,
-      identity,
-      courses: result.courses,
-    });
+    const outcome = await importParsedTimetable(result);
 
     lastImport.value = {
       action: outcome.action,
       studentName: result.studentName,
       studentNo: result.studentNo,
-      identity,
+      identity: outcome.identity,
       nameChanged: outcome.nameChanged,
       identityChanged: outcome.identityChanged,
       semester: result.semester,
       courses: result.courses,
+      pendingTimeCourseCount: outcome.pendingTimeCourseCount,
       problems: result.problems,
     };
     await refreshAssistants();
@@ -374,11 +351,8 @@ async function handleBuffer(buf: ArrayBuffer) {
       viewAssistantId.value = outcome.assistantId;
     }
 
-    ElMessage.success(
-      outcome.action === "created"
-        ? `已新建助理「${result.studentName}」并导入 ${outcome.courseCount} 条课程`
-        : `已更新助理「${result.studentName}」并导入 ${outcome.courseCount} 条课程`,
-    );
+    const pendingDetail = outcome.pendingTimeCourseCount ? `，另有 ${outcome.pendingTimeCourseCount} 门时间待定` : "";
+    ElMessage.success(`已导入「${result.studentName}」的课表，共 ${outcome.courseCount} 条已定时间课程${pendingDetail}`);
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : "导入失败");
   } finally {
@@ -389,8 +363,7 @@ async function handleBuffer(buf: ArrayBuffer) {
 
 <template>
   <!-- 导入区：选文件即自动解析 + 自动归属 + 自动落库，无二次确认（支持一次多选） -->
-  <el-card class="card">
-    <template #header>导入课程表（学院标准 xlsx 格式，可多选批量）</template>
+  <el-card class="card import-card">
     <input
       ref="fileInput"
       type="file"
@@ -399,36 +372,35 @@ async function handleBuffer(buf: ArrayBuffer) {
       class="hidden-input"
       @change="onFileChange"
     />
-    <el-button
-      type="primary"
-      :loading="importing"
-      @click="isTauri ? pickAndImport() : fileInput?.click()"
-    >
-      {{ importing ? "正在解析并导入…" : "选择课程表文件（可多选）" }}
-    </el-button>
-    <div class="hint">
-      选择文件后系统会<b>自动</b>按表头中的「学生：姓名(学号)」归档：<br />
-      ① 该学号已存在 → 更新其姓名与身份类型（电话 / QQ /
-      班级保持不动），并导入课程表；<br />
-      ② 该学号不存在 → 直接新建助理，并导入课程表。<br />
-      两种情况都会<b>整体替换</b>该助理的课程表，重复导入同一文件结果一致。
-      若文件未包含学生姓名或学号，则无法自动归属，本次不会写入任何数据。
+    <div class="import-bar">
+      <div class="import-intro">
+        <span class="import-icon" aria-hidden="true"><el-icon><Upload /></el-icon></span>
+        <div>
+          <h2 class="section-title">导入课程表</h2>
+          <p class="hint">选择学院标准 Excel 课表。系统按学号归档，并整体替换已有课表。</p>
+        </div>
+      </div>
+      <el-button
+        type="primary"
+        :loading="importing"
+        @click="isTauri ? pickAndImport() : fileInput?.click()"
+      >
+        {{ importing ? "正在解析并导入…" : "选择课程表文件（可多选）" }}
+      </el-button>
     </div>
   </el-card>
 
   <!-- 导入结果报告（导入已自动完成） -->
   <el-card v-if="lastImport" class="card">
     <template #header>
-      导入结果
-      <el-tag
-        :type="lastImport.action === 'created' ? 'success' : 'warning'"
-        size="small"
-        class="tag-gap"
-      >
-        {{ ACTION_TEXT[lastImport.action] }}
-      </el-tag>
+      <div class="result-heading">
+        <h2 class="section-title">导入结果</h2>
+        <el-tag :type="lastImport.action === 'created' ? 'success' : 'warning'" size="small">
+          {{ ACTION_TEXT[lastImport.action] }}
+        </el-tag>
+      </div>
     </template>
-    <el-descriptions :column="4" border size="small">
+    <el-descriptions :column="2" border size="small">
       <el-descriptions-item label="学生">{{
         lastImport.studentName
       }}</el-descriptions-item>
@@ -479,7 +451,16 @@ async function handleBuffer(buf: ArrayBuffer) {
       class="block"
     />
 
+    <el-alert
+      v-if="lastImport.pendingTimeCourseCount"
+      type="info"
+      :closable="false"
+      :title="`${lastImport.pendingTimeCourseCount} 门课程上课时间暂未确定，排班按已定节次检查冲突`"
+      class="block"
+    />
+
     <el-table
+      v-if="lastImport.courses.length"
       :data="lastImport.courses"
       border
       size="small"
@@ -494,12 +475,12 @@ async function handleBuffer(buf: ArrayBuffer) {
             :type="row.kind === 'experiment' ? 'warning' : 'primary'"
             size="small"
           >
-            {{ row.kind === "experiment" ? "实" : "本" }}
+            {{ row.kind === "experiment" ? "实验" : "理论" }}
           </el-tag>
         </template>
       </el-table-column>
       <el-table-column label="星期" width="70">
-        <template #default="{ row }">星期{{ row.dayOfWeek }}</template>
+        <template #default="{ row }">{{ DAY_LABELS[row.dayOfWeek] ?? "未知" }}</template>
       </el-table-column>
       <el-table-column prop="sectionText" label="节次" width="130" />
       <el-table-column label="周次" min-width="110">
@@ -512,36 +493,39 @@ async function handleBuffer(buf: ArrayBuffer) {
   </el-card>
 
   <!-- 已存储课程表（F06：查看 + 手动编辑） -->
-  <el-card class="card">
-    <template #header>已存储的课程表</template>
-    <div class="course-toolbar">
-      <el-select
-        v-model="viewAssistantId"
-        placeholder="选择助理查看课程表"
-        aria-label="选择助理"
-        class="assistant-select"
-        filterable
-      >
-        <el-option
-          v-for="a in assistants"
-          :key="a.id"
-          :value="a.id!"
-          :label="`${a.name}（${a.studentNo}）`"
-        />
-      </el-select>
-      <el-button
-        type="primary"
-        :disabled="!viewAssistantId"
-        @click="openCourseCreate"
-        >新增课程</el-button
-      >
-    </div>
+  <el-card class="card timetable-card">
+    <template #header>
+      <div class="course-toolbar">
+        <h2 class="section-title">查看课程表</h2>
+        <div class="course-controls">
+          <el-select
+            v-model="viewAssistantId"
+            placeholder="选择助理查看课程表"
+            aria-label="选择助理"
+            class="assistant-select"
+            filterable
+          >
+            <el-option
+              v-for="a in assistants"
+              :key="a.id"
+              :value="a.id!"
+              :label="`${a.name}（${a.studentNo}）`"
+            />
+          </el-select>
+          <el-button
+            :icon="Plus"
+            :disabled="!viewAssistantId"
+            @click="openCourseCreate"
+          >新增课程</el-button>
+        </div>
+      </div>
+    </template>
     <el-alert
       v-if="impactLoadFailed"
       title="暂时无法核对课程与排班"
       type="warning"
       :closable="false"
-      class="block"
+      class="block first-block"
     >
       <el-button link type="primary" @click="runImpact">重新核对</el-button>
     </el-alert>
@@ -550,7 +534,7 @@ async function handleBuffer(buf: ArrayBuffer) {
       v-if="conflicts.length > 0"
       type="error"
       :closable="false"
-      class="block"
+      class="block first-block"
     >
       <template #title>
         {{ selectedAssistant?.name ?? "当前助理" }}有 {{ conflicts.length }} 条值班与课程冲突
@@ -560,7 +544,7 @@ async function handleBuffer(buf: ArrayBuffer) {
           v-for="c in conflicts"
           :key="`${c.weekNo}-${c.dayOfWeek}-${c.timeSlot}`"
         >
-          第{{ c.weekNo }}周 星期{{ c.dayOfWeek }} 第{{ c.timeSlot.slice(1) }}节
+          第{{ c.weekNo }}周 {{ DAY_LABELS[c.dayOfWeek] }} 第{{ c.timeSlot.slice(1) }}节
           —— 课程「{{ c.courseName }}」（{{ c.sectionText }}）
         </div>
       </div>
@@ -585,7 +569,7 @@ async function handleBuffer(buf: ArrayBuffer) {
       v-if="needsReview.length > 0"
       type="warning"
       :closable="false"
-      class="block"
+      class="block first-block"
     >
       <template #title>
         有 {{ needsReview.length }} 条排班与"节次无法识别"的课程同日，无法自动判定是否冲突，请人工核对
@@ -595,7 +579,7 @@ async function handleBuffer(buf: ArrayBuffer) {
           v-for="n in needsReview"
           :key="`${n.weekNo}-${n.dayOfWeek}-${n.timeSlot}-${n.courseName}`"
         >
-          第{{ n.weekNo }}周 星期{{ n.dayOfWeek }} 第{{ n.timeSlot.slice(1) }}节
+          第{{ n.weekNo }}周 {{ DAY_LABELS[n.dayOfWeek] }} 第{{ n.timeSlot.slice(1) }}节
           —— 课程「{{ n.courseName }}」（节次原文：{{ n.sectionText }}）
         </div>
       </div>
@@ -605,20 +589,20 @@ async function handleBuffer(buf: ArrayBuffer) {
       v-if="!viewAssistantId"
       :description="assistants.length ? '请选择要查看的助理' : '暂无助理，请先导入课表或新增助理'"
       :image-size="60"
-      class="block"
+      class="course-empty"
     />
     <div v-else-if="storedLoadFailed" class="block">
       <el-alert title="无法加载该助理的课表" type="error" :closable="false" show-icon />
       <el-button class="block" @click="loadStored">重新加载</el-button>
     </div>
-    <p v-else-if="storedLoading && !storedCourses.length" class="hint" role="status">正在加载课表…</p>
+    <p v-else-if="storedLoading && !storedCourses.length" class="hint course-empty" role="status">正在加载课表…</p>
     <el-empty
-      v-else-if="storedCourses.length === 0"
-      description="该助理暂无课程记录（可点「新增课程」手动添加，或上方导入课表）"
+      v-else-if="!storedCourses.length && !pendingTimeCourses.length"
+      description="暂无课表记录，可新增课程或导入课表"
       :image-size="60"
-      class="block"
+      class="course-empty"
     />
-    <template v-else>
+    <template v-else-if="storedCourses.length">
       <el-tabs v-model="courseView" class="course-tabs">
         <el-tab-pane label="周课表" name="week">
           <WeeklyTimetable :courses="storedCourses" @edit="openCourseEdit" />
@@ -637,12 +621,12 @@ async function handleBuffer(buf: ArrayBuffer) {
                   :type="row.kind === 'experiment' ? 'warning' : 'primary'"
                   size="small"
                 >
-                  {{ row.kind === "experiment" ? "实" : "本" }}
+                  {{ row.kind === "experiment" ? "实验" : "理论" }}
                 </el-tag>
               </template>
             </el-table-column>
             <el-table-column label="星期" width="70">
-              <template #default="{ row }">星期{{ row.dayOfWeek }}</template>
+              <template #default="{ row }">{{ DAY_LABELS[row.dayOfWeek] ?? "未知" }}</template>
             </el-table-column>
             <el-table-column prop="sectionText" label="节次" width="130" />
             <el-table-column label="周次" min-width="110">
@@ -665,13 +649,20 @@ async function handleBuffer(buf: ArrayBuffer) {
         </el-tab-pane>
       </el-tabs>
     </template>
+    <section v-if="pendingTimeCourses.length" class="pending-courses" aria-labelledby="pending-course-heading">
+      <h3 id="pending-course-heading">上课时间暂未确定</h3>
+      <p>排班按已定节次检查冲突。课程时间确定后，请更新课表。</p>
+      <ul>
+        <li v-for="course in pendingTimeCourses" :key="course">{{ course }}</li>
+      </ul>
+    </section>
   </el-card>
 
   <!-- F06 课程编辑对话框（声明式，行为与助理表单一致） -->
   <el-dialog
     v-model="courseDialogVisible"
     :title="editingCourse ? '修改课程' : '新增课程'"
-    width="480px"
+    width="min(480px, calc(100vw - 32px))"
   >
     <el-form label-width="90px">
       <el-form-item label="课程名" required>
@@ -724,7 +715,7 @@ async function handleBuffer(buf: ArrayBuffer) {
   </el-dialog>
 
   <!-- 课程删除确认（声明式对话框） -->
-  <el-dialog v-model="courseRemoveVisible" title="删除课程" width="380px">
+  <el-dialog v-model="courseRemoveVisible" title="删除课程" width="min(380px, calc(100vw - 32px))">
     <span
       >确定删除课程「{{ courseRemoveTarget?.courseName }}」吗？删除后将立即重新分析对当前排班的影响。</span
     >
@@ -737,7 +728,7 @@ async function handleBuffer(buf: ArrayBuffer) {
   </el-dialog>
 
   <!-- S2 批量导入逐项结果（FE-05） -->
-  <el-dialog v-model="batchDialogVisible" title="批量导入结果" width="720px">
+  <el-dialog v-model="batchDialogVisible" title="批量导入结果" width="min(720px, calc(100vw - 32px))">
     <el-table :data="batchResults" border size="small" max-height="380">
       <el-table-column prop="fileName" label="文件" min-width="160" />
       <el-table-column label="结果" width="90">
@@ -767,35 +758,104 @@ async function handleBuffer(buf: ArrayBuffer) {
 
 <style scoped>
 .card {
-  margin-bottom: 14px;
+  margin-bottom: 16px;
+}
+.section-title {
+  margin: 0;
+  color: var(--crsm-ink, #243654);
+  font-size: 16px;
+  font-weight: 690;
+  line-height: 1.45;
+}
+.import-card :deep(.el-card__body) {
+  padding: 16px 18px;
+}
+.import-bar, .import-intro, .result-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.import-bar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+}
+.import-intro { flex: 1 1 310px; min-width: 0; }
+.import-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 9px;
+  background: var(--crsm-accent-soft, #eef1fd);
+  color: var(--el-color-primary-dark-2);
+  font-size: 22px;
 }
 .hidden-input {
   display: none;
 }
 .hint {
-  margin-top: 10px;
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-  line-height: 1.8;
+  margin: 3px 0 0;
+  color: var(--crsm-muted, #526077);
+  font-size: 13px;
+  line-height: 1.55;
 }
 .block {
   margin-top: 12px;
 }
-.course-toolbar {
+.first-block:first-child {
+  margin-top: 0;
+}
+.timetable-card :deep(.el-card__header) {
+  padding: 13px 16px;
+}
+.timetable-card :deep(.el-card__body) {
+  padding: 12px 16px 16px;
+}
+.course-toolbar, .course-controls {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 8px 12px;
   align-items: center;
 }
+.course-toolbar {
+  justify-content: space-between;
+}
+.course-controls { flex-wrap: nowrap; max-width: 100%; }
 .assistant-select {
-  width: min(260px, 100%);
+  width: 240px;
+  min-width: 0;
+}
+.course-controls > .el-button {
+  margin: 0;
+}
+.course-empty {
+  margin: 0;
+  padding: 24px 12px;
+  text-align: center;
 }
 .course-tabs {
-  margin-top: 8px;
+  --el-tabs-header-height: 34px;
 }
-.tag-gap {
-  margin-left: 8px;
+.course-tabs :deep(.el-tabs__header) {
+  margin-bottom: 10px;
 }
+.course-tabs :deep(.el-tabs__nav-wrap::after) {
+  height: 1px;
+  background: var(--crsm-line, #e5eaf2);
+}
+.pending-courses {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid #d9e4f7;
+  border-radius: 8px;
+  background: #f4f7fd;
+}
+.pending-courses:first-child { margin-top: 0; }
+.pending-courses h3 { margin: 0; font-size: 14px; }
+.pending-courses p { margin: 4px 0 0; color: var(--crsm-muted, #526077); font-size: 12px; }
+.pending-courses ul { margin: 8px 0 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
 .note {
   color: var(--el-color-warning);
   font-size: 12px;
@@ -815,5 +875,10 @@ async function handleBuffer(buf: ArrayBuffer) {
   font-size: 12px;
   line-height: 1.6;
   margin-top: 2px;
+}
+@media (max-width: 520px) {
+  .import-bar > .el-button { width: 100%; }
+  .course-controls { width: 100%; }
+  .assistant-select { flex: 1; width: auto; }
 }
 </style>

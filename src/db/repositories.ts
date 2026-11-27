@@ -39,14 +39,16 @@ export const now = (): string => new Date().toISOString()
 
 type NewAssistant = Omit<Assistant, 'id' | 'createdAt' | 'updatedAt'>
 
-function assertAssistantSections(a: Pick<Assistant, 'name' | 'customMinSections' | 'customMaxSections'>, id = 0): void {
+function assertAssistantValid(a: Pick<Assistant, 'name' | 'studentNo' | 'customMinSections' | 'customMaxSections'>, id = 0): void {
+  if (typeof a.name !== 'string' || !a.name.trim()) throw new Error('姓名不能为空')
+  if (typeof a.studentNo !== 'string' || !a.studentNo.trim()) throw new Error('学号不能为空')
   assertAssistantOverridesValid([{ id, name: a.name, minSections: a.customMinSections, maxSections: a.customMaxSections }])
 }
 
 export const assistantRepo = {
   /** 新增助理；学号重复抛 DuplicateStudentNoError（唯一索引兜底 + 主动查重给友好错误） */
   async add(a: NewAssistant): Promise<number> {
-    assertAssistantSections(a)
+    assertAssistantValid(a)
     const { result } = await withDataRevision(null, [db.assistant], async () => {
       const dup = await db.assistant.where('studentNo').equals(a.studentNo).count()
       if (dup > 0) throw new DuplicateStudentNoError(a.studentNo)
@@ -58,6 +60,8 @@ export const assistantRepo = {
 
   async update(id: number, patch: Partial<NewAssistant>): Promise<number> {
     const { result } = await withDataRevision(null, [db.assistant], async () => {
+      const rec = await db.assistant.get(id)
+      if (!rec) throw new Error('助理记录不存在（可能已被其他窗口删除），请刷新后重试')
       if (patch.studentNo !== undefined) {
         const clash = await db.assistant
           .where('studentNo')
@@ -68,15 +72,13 @@ export const assistantRepo = {
       }
       // 读取-合并-写回：patch 中值为 undefined 的可选字段必须真正删除，
       // 否则关闭个性化节数后，旧覆盖值仍会参与排班。
-      const rec = await db.assistant.get(id)
-      if (!rec) return 0
       const next = { ...rec } as Record<string, unknown>
       for (const [k, v] of Object.entries(patch)) {
         if (v === undefined) delete next[k]
         else next[k] = v
       }
       next.updatedAt = now()
-      assertAssistantSections(next as unknown as Assistant, id)
+      assertAssistantValid(next as unknown as Assistant, id)
       await db.assistant.put(next as unknown as Assistant)
       return id
     })

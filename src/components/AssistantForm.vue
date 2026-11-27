@@ -10,7 +10,8 @@
  */
 import { onMounted, reactive, ref, watch } from 'vue'
 import type { FormInstance, FormRules } from 'element-plus'
-import { assistantRepo, configRepo, operationLogRepo } from '../db/repositories'
+import { assistantRepo, configRepo } from '../db/repositories'
+import { createAssistant, updateAssistant } from '../db/assistantService'
 import type { Assistant, Identity } from '../db/schema'
 import { IDENTITY_OPTIONS } from '../utils/dict'
 import { normalizeRules, validateAssistantOverrides, type SchedulingRules } from '../algorithms/types'
@@ -102,9 +103,9 @@ const validateCustomSections = (
 }
 
 const rules: FormRules = {
-  name: [{ required: true, message: '请输入姓名', trigger: 'blur' }],
+  name: [{ required: true, whitespace: true, message: '请输入姓名', trigger: 'blur' }],
   studentNo: [
-    { required: true, message: '请输入学号', trigger: 'blur' },
+    { required: true, whitespace: true, message: '请输入学号', trigger: 'blur' },
     { validator: validateStudentNoUnique, trigger: 'blur' },
   ],
   identity: [{ required: true, message: '请选择身份类型', trigger: 'change' }],
@@ -143,12 +144,10 @@ async function handleSave() {
       customMaxSections: form.customSections ? form.customMaxSections : undefined,
     }
     if (form.id === undefined) {
-      await assistantRepo.add(payload)
-      await operationLogRepo.add('assistant.add', { studentNo: payload.studentNo, name: payload.name })
+      await createAssistant(payload)
       ElMessage.success('新增成功')
     } else {
-      await assistantRepo.update(form.id, payload)
-      await operationLogRepo.add('assistant.update', { studentNo: payload.studentNo, name: payload.name })
+      await updateAssistant(form.id, payload)
       ElMessage.success('已保存')
     }
     visible.value = false

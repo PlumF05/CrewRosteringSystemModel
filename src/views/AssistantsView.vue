@@ -5,11 +5,12 @@
  * 职责划分：
  * - 本组件只负责"列表展示与动作分发"；
  * - 表单与校验在 AssistantForm.vue（单一职责：弹窗表单自洽，列表不关心表单细节）；
- * - 数据读写全部经由 assistantRepo，本层不出现 Dexie。
+ * - 读取走仓储，页面写入与日志走 assistantService；本层不出现 Dexie。
  */
 import { computed, onMounted, ref } from 'vue'
-import { Search } from '@element-plus/icons-vue'
-import { assistantRepo, courseRepo, operationLogRepo } from '../db/repositories'
+import { Plus, Search } from '@element-plus/icons-vue'
+import { assistantRepo, courseRepo } from '../db/repositories'
+import { confirmAssistantTimetableStatus, removeAssistant } from '../db/assistantService'
 import type { Assistant } from '../db/schema'
 import { IDENTITY_LABEL } from '../utils/dict'
 import AssistantForm from '../components/AssistantForm.vue'
@@ -62,13 +63,7 @@ async function refresh() {
  */
 async function confirmStatus(row: Assistant, target: 'confirmed_empty' | 'ready') {
   try {
-    await assistantRepo.update(row.id!, { timetableStatus: target })
-    await operationLogRepo.add('assistant.timetableStatus', {
-      studentNo: row.studentNo,
-      name: row.name,
-      from: statusOf(row as Assistant),
-      to: target,
-    })
+    await confirmAssistantTimetableStatus(row.id!, target)
     ElMessage.success(target === 'confirmed_empty' ? `已确认「${row.name}」无课（可参与排班）` : `已标记「${row.name}」课表核对完成`)
     await refresh()
   } catch (err) {
@@ -102,8 +97,7 @@ async function handleRemoveConfirmed() {
   const row = confirmTarget.value
   if (!row) return
   try {
-    await assistantRepo.remove(row.id!)
-    await operationLogRepo.add('assistant.remove', { studentNo: row.studentNo, name: row.name })
+    await removeAssistant(row.id!)
     confirmVisible.value = false
     ElMessage.success('已删除')
   } catch (err) {
@@ -117,79 +111,84 @@ async function handleRemoveConfirmed() {
 </script>
 
 <template>
-  <div class="toolbar">
-    <el-input
-      v-model="keyword"
-      placeholder="按姓名 / 学号 / 班级搜索"
-      :prefix-icon="Search"
-      clearable
-      class="search"
-    />
-    <el-button type="primary" @click="openCreate">新增助理</el-button>
-  </div>
+  <section class="directory" aria-label="助理名单">
+    <div class="toolbar">
+      <el-input
+        v-model="keyword"
+        aria-label="搜索助理"
+        placeholder="按姓名、学号或班级搜索"
+        :prefix-icon="Search"
+        clearable
+        class="search"
+      />
+      <span class="list-count" aria-live="polite">{{ filtered.length }} 名助理</span>
+      <el-button type="primary" :icon="Plus" @click="openCreate">新增助理</el-button>
+    </div>
 
-  <el-table :data="filtered" border stripe>
-    <el-table-column prop="name" label="姓名" width="110" />
-    <el-table-column prop="studentNo" label="学号" width="130" />
-    <el-table-column label="身份" width="100">
-      <template #default="{ row }">
-        <el-tag :type="row.identity === 'undergrad' ? 'primary' : 'success'">
-          {{ IDENTITY_LABEL[row.identity as keyof typeof IDENTITY_LABEL] }}
-        </el-tag>
-      </template>
-    </el-table-column>
-    <el-table-column prop="phone" label="联系电话" width="140" />
-    <el-table-column prop="qq" label="QQ" width="130" />
-    <el-table-column prop="className" label="班级" min-width="120" />
-    <el-table-column label="课表状态" width="130">
-      <template #default="{ row }">
-        <el-tag
-          v-if="isSchedulableStatus(statusOf(row as Assistant))"
-          :type="statusOf(row as Assistant) === 'confirmed_empty' ? 'success' : 'primary'"
-          size="small"
-          >{{ TIMETABLE_STATUS_LABEL[statusOf(row as Assistant)] }}</el-tag
-        >
-        <template v-else>
-          <el-tag type="warning" size="small">{{ TIMETABLE_STATUS_LABEL[statusOf(row as Assistant)] }}</el-tag>
-          <el-button
-            link
-            type="primary"
-            size="small"
-            style="margin-left: 6px"
-            @click="confirmStatus(row as Assistant, statusOf(row as Assistant) === 'missing' ? 'confirmed_empty' : 'ready')"
-          >
-            {{ statusOf(row as Assistant) === 'missing' ? '确认无课' : '已核对' }}
-          </el-button>
+    <el-table :data="filtered" row-key="id">
+      <el-table-column prop="name" label="姓名" width="105" class-name="assistant-name" />
+      <el-table-column prop="studentNo" label="学号" width="125" class-name="student-number" show-overflow-tooltip />
+      <el-table-column label="身份" width="82">
+        <template #default="{ row }">
+          <el-tag :type="row.identity === 'undergrad' ? 'primary' : 'success'">
+            {{ IDENTITY_LABEL[row.identity as keyof typeof IDENTITY_LABEL] }}
+          </el-tag>
         </template>
+      </el-table-column>
+      <el-table-column label="课表状态" width="144">
+        <template #default="{ row }">
+          <el-tag
+            v-if="isSchedulableStatus(statusOf(row as Assistant))"
+            :type="statusOf(row as Assistant) === 'confirmed_empty' ? 'success' : 'primary'"
+            size="small"
+          >
+            {{ TIMETABLE_STATUS_LABEL[statusOf(row as Assistant)] }}
+          </el-tag>
+          <template v-else>
+            <el-tag type="warning" size="small">{{ TIMETABLE_STATUS_LABEL[statusOf(row as Assistant)] }}</el-tag>
+            <el-button
+              link
+              type="primary"
+              size="small"
+              class="status-action"
+              @click="confirmStatus(row as Assistant, statusOf(row as Assistant) === 'missing' ? 'confirmed_empty' : 'ready')"
+            >
+              {{ statusOf(row as Assistant) === 'missing' ? '确认无课' : '已核对' }}
+            </el-button>
+          </template>
+        </template>
+      </el-table-column>
+      <el-table-column label="值班节数" width="110">
+        <template #default="{ row }">
+          <el-tag
+            v-if="row.customMinSections !== undefined || row.customMaxSections !== undefined"
+            size="small"
+            type="warning"
+          >
+            {{ row.customMinSections ?? '全' }}~{{ row.customMaxSections ?? '全' }}
+          </el-tag>
+          <span v-else class="muted">跟随全局</span>
+        </template>
+      </el-table-column>
+      <el-table-column prop="phone" label="联系电话" width="130" />
+      <el-table-column prop="qq" label="QQ" width="110" />
+      <el-table-column prop="className" label="班级" min-width="114" show-overflow-tooltip />
+      <el-table-column label="操作" width="112" fixed="right">
+        <template #default="{ row }">
+          <el-button link type="primary" @click="openEdit(row as Assistant)">编辑</el-button>
+          <el-button link type="danger" @click="askRemove(row as Assistant)">删除</el-button>
+        </template>
+      </el-table-column>
+      <template #empty>
+        <el-empty :image-size="68" :description="keyword.trim() ? '没有符合搜索条件的助理' : '暂无助理，点击「新增助理」建档'" />
       </template>
-    </el-table-column>
-    <el-table-column label="值班节数" width="120">
-      <template #default="{ row }">
-        <el-tag
-          v-if="row.customMinSections !== undefined || row.customMaxSections !== undefined"
-          size="small"
-          type="warning"
-        >
-          {{ row.customMinSections ?? '全' }}~{{ row.customMaxSections ?? '全' }}
-        </el-tag>
-        <span v-else class="muted">跟随全局</span>
-      </template>
-    </el-table-column>
-    <el-table-column label="操作" width="150" fixed="right">
-      <template #default="{ row }">
-        <el-button link type="primary" @click="openEdit(row as Assistant)">编辑</el-button>
-        <el-button link type="danger" @click="askRemove(row as Assistant)">删除</el-button>
-      </template>
-    </el-table-column>
-    <template #empty>
-      <el-empty description="暂无助理，点击右上角新增" />
-    </template>
-  </el-table>
+    </el-table>
+  </section>
 
   <AssistantForm v-model="formVisible" :assistant="editing" @saved="handleSaved" />
 
   <el-dialog v-model="confirmVisible" title="删除确认" width="420px" :close-on-click-modal="false">
-    <span>确定删除助理「{{ confirmTarget?.name }}」？其课程表将一并删除。</span>
+    <span>确定删除助理「{{ confirmTarget?.name }}」？其课程表和已写入排班将一并删除。</span>
     <template #footer>
       <el-button @click="confirmVisible = false">取消</el-button>
       <el-button type="danger" @click="handleRemoveConfirmed">删除</el-button>
@@ -198,12 +197,25 @@ async function handleRemoveConfirmed() {
 </template>
 
 <style scoped>
+.directory {
+  overflow: hidden;
+  border: 1px solid var(--crsm-line);
+  border-radius: 11px;
+  background: var(--crsm-surface);
+  box-shadow: var(--crsm-shadow-card);
+}
 .toolbar {
   display: flex;
-  justify-content: space-between;
-  margin-bottom: 14px;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--crsm-line);
 }
-.search { max-width: 320px; }
+.search { flex: 1 1 160px; max-width: 320px; }
+.list-count { margin-left: auto; font-size: 12px; color: var(--crsm-muted); }
+.status-action { margin-left: 6px; }
+.directory :deep(td.assistant-name) { font-weight: 650; }
+.directory :deep(td.student-number) { font-variant-numeric: tabular-nums; }
 .muted { color: var(--el-text-color-secondary); font-size: 12px; }
 </style>

@@ -158,6 +158,41 @@ describe('备份（FE-19）', () => {
 })
 
 describe('恢复（FE-20）', () => {
+  it('待定课程随完整备份恢复，且拒绝非法待定课程字段', async () => {
+    const pendingTimeCourses = ['合成项目 [5001]']
+    const id = await assistantRepo.add({ studentNo: 'PENDING-COURSE', name: '合成助理', identity: 'undergrad',
+      timetableStatus: 'ready', pendingTimeCourses })
+    const backup = await createBackup()
+    const { content } = JSON.parse(backup.json) as BackupFile
+    expect(validateBackup(backup.json).ok).toBe(true)
+    for (const invalid of ['not-an-array', [null], ['  ']]) {
+      const assistants = [{ ...content.assistants[0], pendingTimeCourses: invalid }]
+      expect(validateBackup(encodeBackup({ ...content, assistants })).ok).toBe(false)
+    }
+    await db.assistant.clear()
+    await restoreBackup(backup.json)
+    expect(await assistantRepo.get(id)).toMatchObject({ timetableStatus: 'ready', pendingTimeCourses })
+    expect(await db.course.count()).toBe(0)
+  })
+
+  it('本机时钟回拨也必须保留刚生成的恢复前副本，按创建顺序淘汰最旧副本', async () => {
+    const backup = await createBackup()
+    const future = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+    const oldIds: number[] = []
+    for (let i = 0; i < 5; i++) {
+      oldIds.push(await db.recovery_backup.add({ createdAt: future, reason: '回拨前的旧副本', payload: {} }))
+    }
+    const id = await assistantRepo.add({ studentNo: 'RECOVERY-CLOCK', name: '恢复前唯一助理', identity: 'undergrad' })
+    const assistant = await assistantRepo.get(id)
+
+    const restored = await restoreBackup(backup.json)
+
+    expect(await db.assistant.count()).toBe(0)
+    expect((await db.recovery_backup.get(restored.recoveryBackupId))?.payload).toMatchObject({ assistants: [assistant] })
+    expect(await db.recovery_backup.count()).toBe(5)
+    expect(await db.recovery_backup.get(oldIds[0])).toBeUndefined()
+  })
+
   it('恢复旧备份时先核对完整摘要，再忽略已停用的模板设置', async () => {
     await createNamedSnapshot('尚未保存规则的快照')
     expect(validateBackup((await createBackup()).json).ok).toBe(true)

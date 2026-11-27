@@ -5,53 +5,54 @@
  * 每项可点击直达对应页面处理；保留最近操作记录。
  */
 import { onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { User, Reading, Camera, Tickets } from '@element-plus/icons-vue'
-import {
-  assistantRepo,
-  courseRepo,
-  configRepo,
-  dutyScheduleRepo,
-  operationLogRepo,
-  scheduleSnapshotRepo,
-} from '../db/repositories'
-import { getDataRevision } from '../db/dataRevision'
-import { normalizeRules } from '../algorithms/types'
+import { RouterLink } from 'vue-router'
+import { ArrowRight, Calendar, Camera, Reading, User } from '@element-plus/icons-vue'
+import { operationLogRepo, scheduleSnapshotRepo } from '../db/repositories'
+import { readScheduleInputs } from '../db/scheduleService'
 import { evaluateSchedule } from '../algorithms/evaluate'
 import { timetableStatusOf } from '../algorithms/timetableStatus'
-
-const router = useRouter()
 
 const assistantCount = ref(0)
 const courseCount = ref(0)
 const snapshotCount = ref(0)
+const scheduledWeekCount = ref(0)
 const recentLogs = ref<{ id?: number; operatedAt: string; action: string }[]>([])
+const loading = ref(true)
+const loadFailed = ref(false)
 
 /** 可行动项（FE-22：缺课表/待核对、缺口、需复核、无排班） */
 const actionItems = ref<
   Array<{ key: string; level: 'error' | 'warning' | 'info'; title: string; detail: string; to: string }>
 >([])
 
-onMounted(async () => {
-  assistantCount.value = await assistantRepo.count()
-  courseCount.value = await courseRepo.count()
-  snapshotCount.value = await scheduleSnapshotRepo.count()
-  recentLogs.value = await operationLogRepo.recent(5)
-  await loadActions()
-})
+async function loadDashboard() {
+  loading.value = true
+  loadFailed.value = false
+  try {
+    const [input, snapshots, logs] = await Promise.all([
+      readScheduleInputs(),
+      scheduleSnapshotRepo.count(),
+      operationLogRepo.recent(5),
+    ])
+    actionItems.value = buildActions(input)
+    assistantCount.value = input.assistants.length
+    courseCount.value = input.assistants.reduce((total, a) => total + (a.pendingTimeCourses?.length ?? 0), input.courses.length)
+    snapshotCount.value = snapshots
+    scheduledWeekCount.value = new Set(input.duties.map((row) => row.weekNo)).size
+    recentLogs.value = logs
+  } catch {
+    loadFailed.value = true
+  } finally {
+    loading.value = false
+  }
+}
 
-/** 计算可行动项（读取为主，量小：≤50 人 × 全部排班行） */
-async function loadActions() {
+onMounted(loadDashboard)
+
+/** 人员、课程、排班和规则使用同一份读取快照。 */
+function buildActions({ assistants, courses, duties, rules, revision, writeRevision }: Awaited<ReturnType<typeof readScheduleInputs>>) {
   const items: typeof actionItems.value = []
-  const [assistants, courses, allDuty, rulesRaw, curRev, writeRevRaw] = await Promise.all([
-    assistantRepo.list(),
-    courseRepo.all(),
-    dutyScheduleRepo.all(),
-    configRepo.get('rules'),
-    getDataRevision(),
-    configRepo.get<number>('scheduleWriteRevision'),
-  ])
-  const rules = normalizeRules(rulesRaw as never)
+  const reschedule = rules.uniformMode ? '重新生成方案' : '使用增量重排'
 
   // ① 课表状态：缺课表 / 待核对（不可参与排班的人）
   const courseCountBy = new Map<number, number>()
@@ -78,7 +79,7 @@ async function loadActions() {
   }
 
   // ② 当前排班：是否存在 / 是否有缺口（按最近一个有排班的周评价）/ 是否需要复核
-  if (allDuty.length === 0) {
+  if (duties.length === 0) {
     if (assistants.length > 0) {
       items.push({
         key: 'noschedule',
@@ -89,9 +90,9 @@ async function loadActions() {
       })
     }
   } else {
-    const weeks = [...new Set(allDuty.map((r) => r.weekNo))].sort((a, b) => b - a)
-    const latest = weeks[0]!
-    const weekRows = allDuty.filter((r) => r.weekNo === latest)
+    const latest = duties.reduce((max, row) => Math.max(max, row.weekNo), duties[0].weekNo)
+    const weekRows = duties.filter((r) => r.weekNo === latest)
+    const toWeek = `/schedule?week=${latest}`
     const report = evaluateSchedule({
       rules,
       assistants: assistants.map((a) => ({
@@ -131,36 +132,32 @@ async function loadActions() {
         key: 'unmet',
         level: 'warning',
         title: `第 ${latest} 周有 ${unmet} 个时段人数不足`,
-        detail: '可手动补位（点击格子）或用增量重排补齐',
-        to: '/schedule',
+        detail: `可手动补位或${reschedule}`,
+        to: toWeek,
       })
     }
     if (!report.legal) {
       items.push({
         key: 'illegal',
         level: 'error',
-        title: `第 ${latest} 周存在 ${report.violations.length} 项硬违规`,
-        detail: '导入新课后旧安排可能违法——建议增量重排或手动处理',
-        to: '/schedule',
+        title: `第 ${latest} 周有 ${report.violations.length} 项排班约束冲突`,
+        detail: `查看该周安排，可手动处理或${reschedule}`,
+        to: toWeek,
       })
     }
     // ③ 需复核：写入后业务版本前进（导入/改课/手调）→ 旧方案基于过期输入
-    if (writeRevRaw !== undefined && curRev !== writeRevRaw) {
+    if (writeRevision !== undefined && revision !== writeRevision) {
       items.push({
         key: 'stale',
         level: 'info',
         title: '排班输入已变化，当前方案建议复核',
-        detail: '上次写入后发生过导入/课程修改/手动调整——可增量重排（输入未变时零改动）',
+        detail: '上次写入后数据有变动，请核对现有安排',
         to: '/schedule',
       })
     }
   }
 
-  actionItems.value = items
-}
-
-function go(to: string) {
-  void router.push(to)
+  return items
 }
 
 const ACTION_LABEL: Record<string, string> = {
@@ -192,104 +189,133 @@ const ACTION_LABEL: Record<string, string> = {
 </script>
 
 <template>
-  <!-- 可行动信息（FE-22）：点击直达处理页面 -->
-  <el-card v-if="actionItems.length" class="actions">
-    <template #header>需要处理</template>
-    <div
-      v-for="item in actionItems"
-      :key="item.key"
-      class="action-row"
-      role="button"
-      tabindex="0"
-      @click="go(item.to)"
-      @keydown.enter="go(item.to)"
-    >
-      <el-tag :type="item.level === 'error' ? 'danger' : item.level" size="small">
-        {{ item.level === 'error' ? '违规' : item.level === 'warning' ? '注意' : '提示' }}
-      </el-tag>
-      <div class="action-text">
-        <div class="action-title">{{ item.title }}</div>
-        <div class="action-detail">{{ item.detail }}</div>
+  <el-card v-if="loading" class="actions">
+    <p class="dashboard-state" role="status">正在读取仪表盘…</p>
+  </el-card>
+  <el-card v-else-if="loadFailed" class="actions">
+    <el-alert type="error" title="暂时无法读取仪表盘" :closable="false" />
+    <el-button class="retry" @click="loadDashboard">重新读取</el-button>
+  </el-card>
+  <template v-else>
+    <section class="stats" aria-label="排班概况">
+      <RouterLink to="/assistants" class="stat-row">
+        <span class="stat-icon stat-people"><el-icon aria-hidden="true"><User /></el-icon></span>
+        <el-statistic title="助理人数" :value="assistantCount" />
+      </RouterLink>
+      <RouterLink to="/courses" class="stat-row">
+        <span class="stat-icon stat-courses"><el-icon aria-hidden="true"><Reading /></el-icon></span>
+        <el-statistic title="课程记录" :value="courseCount" />
+      </RouterLink>
+      <RouterLink to="/schedule" class="stat-row">
+        <span class="stat-icon stat-schedule"><el-icon aria-hidden="true"><Calendar /></el-icon></span>
+        <el-statistic title="已排班周次" :value="scheduledWeekCount" />
+      </RouterLink>
+      <div class="stat-row">
+        <span class="stat-icon stat-snapshots"><el-icon aria-hidden="true"><Camera /></el-icon></span>
+        <el-statistic title="命名快照" :value="snapshotCount" />
       </div>
-      <span class="action-go">去处理 →</span>
-    </div>
-  </el-card>
-  <el-card v-else class="actions">
-    <template #header>需要处理</template>
-    <el-empty description="一切正常：没有缺课表、待核对或排班缺口" :image-size="60" />
-  </el-card>
+    </section>
+    <div class="dashboard-panels">
+      <el-card class="actions">
+        <template #header><h2 class="panel-title">需要处理</h2></template>
+        <template v-if="actionItems.length">
+          <RouterLink v-for="item in actionItems" :key="item.key" class="action-row" :to="item.to">
+            <el-tag :type="item.level === 'error' ? 'danger' : item.level" size="small">
+              {{ item.level === 'error' ? '冲突' : item.level === 'warning' ? '注意' : '提示' }}
+            </el-tag>
+            <div class="action-text">
+              <div class="action-title">{{ item.title }}</div>
+              <div class="action-detail">{{ item.detail }}</div>
+            </div>
+            <el-icon class="action-go" aria-hidden="true"><ArrowRight /></el-icon>
+          </RouterLink>
+        </template>
+        <div v-else class="actions-empty">
+          <p>暂无需要处理的提醒</p>
+          <RouterLink to="/courses" class="empty-link">前往课程表管理 <el-icon aria-hidden="true"><ArrowRight /></el-icon></RouterLink>
+        </div>
+      </el-card>
 
-  <el-row :gutter="14" class="stats">
-    <el-col :span="6">
-      <el-card class="stat-card">
-        <div class="stat-row">
-          <div class="stat-icon" style="background: linear-gradient(135deg, #4f6ef2, #7a8ef5)"><el-icon><User /></el-icon></div>
-          <el-statistic title="助理人数" :value="assistantCount" />
+      <el-card class="logs">
+        <template #header><h2 class="panel-title">最近操作</h2></template>
+        <p v-if="recentLogs.length === 0" class="dashboard-state">暂无操作记录</p>
+        <div v-for="log in recentLogs" :key="log.id" class="log-row">
+          <span>{{ ACTION_LABEL[log.action] ?? log.action }}</span>
+          <time :datetime="log.operatedAt">{{ new Date(log.operatedAt).toLocaleString() }}</time>
         </div>
       </el-card>
-    </el-col>
-    <el-col :span="6">
-      <el-card class="stat-card">
-        <div class="stat-row">
-          <div class="stat-icon" style="background: linear-gradient(135deg, #34a870, #6cc79a)"><el-icon><Reading /></el-icon></div>
-          <el-statistic title="课程记录" :value="courseCount" />
-        </div>
-      </el-card>
-    </el-col>
-    <el-col :span="6">
-      <el-card class="stat-card">
-        <div class="stat-row">
-          <div class="stat-icon" style="background: linear-gradient(135deg, #d98a2b, #e8ae63)"><el-icon><Camera /></el-icon></div>
-          <el-statistic title="命名快照" :value="snapshotCount" />
-        </div>
-      </el-card>
-    </el-col>
-    <el-col :span="6">
-      <el-card class="stat-card">
-        <div class="stat-row">
-          <div class="stat-icon" style="background: linear-gradient(135deg, #8b5cf0, #b18df5)"><el-icon><Tickets /></el-icon></div>
-          <el-statistic title="最近操作" :value="recentLogs.length" description="条（见下）" />
-        </div>
-      </el-card>
-    </el-col>
-  </el-row>
-
-  <el-card class="logs">
-    <template #header>最近操作</template>
-    <el-empty v-if="recentLogs.length === 0" description="暂无操作记录" :image-size="60" />
-    <div v-for="log in recentLogs" :key="log.id" class="log-row">
-      <span>{{ new Date(log.operatedAt).toLocaleString() }}</span>
-      <el-tag size="small">{{ ACTION_LABEL[log.action] ?? log.action }}</el-tag>
     </div>
-  </el-card>
+  </template>
 </template>
 
 <style scoped>
-.stat-card :deep(.el-card__body) { padding: 16px 18px; }
-.stat-row { display: flex; align-items: center; gap: 14px; }
-.stat-icon {
-  width: 44px; height: 44px; border-radius: 12px;
-  display: flex; align-items: center; justify-content: center;
-  color: #fff; font-size: 20px; flex: none;
-  box-shadow: 0 4px 10px rgba(30, 41, 82, 0.18);
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  margin-bottom: 18px;
+  border: 1px solid var(--crsm-line);
+  border-radius: 11px;
+  background: var(--crsm-line);
+  overflow: hidden;
+  box-shadow: var(--crsm-shadow-card);
 }
-.actions { margin-bottom: 14px; }
-.stats { margin-bottom: 14px; }
-.logs { margin-top: 0; }
+.stat-row {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 15px clamp(11px, 1.5vw, 22px);
+  min-height: 54px;
+  background: var(--crsm-surface);
+  color: inherit;
+  text-decoration: none;
+}
+a.stat-row:hover { background: #f6f8fd; }
+a.stat-row:focus-visible { outline-offset: -3px; }
+.stat-row :deep(.el-statistic) { --el-statistic-content-font-size: 25px; font-variant-numeric: tabular-nums; }
+.stat-row :deep(.el-statistic__number) { font-weight: 680; line-height: 1.1; }
+.stat-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 8px; font-size: 18px; flex: none; }
+.stat-people { color: #3a55a5; background: #e8eefc; }
+.stat-courses { color: #1d695b; background: #e3f2ed; }
+.stat-schedule { color: #5e4e91; background: #eeebf8; }
+.stat-snapshots { color: #84561a; background: #f7efdf; }
+.dashboard-panels { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); align-items: start; gap: 18px; }
+.panel-title { margin: 0; font-size: 15px; font-weight: 650; }
+.dashboard-state { margin: 0; color: var(--el-text-color-secondary); }
+.retry { margin-top: 10px; }
+.actions :deep(.el-card__body), .logs :deep(.el-card__body) { padding-block: 7px; }
+.actions-empty, .logs .dashboard-state { padding-block: 14px; }
+.actions-empty p { margin: 0 0 8px; color: var(--crsm-muted); }
+.empty-link { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; color: var(--el-color-primary); }
+.empty-link:hover { text-decoration: underline; }
 .log-row {
-  display: flex; justify-content: space-between; align-items: center;
-  padding: 6px 0; border-bottom: 1px dashed var(--el-border-color-lighter);
+  display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap;
+  gap: 2px 10px; padding: 10px 0; border-bottom: 1px solid var(--el-border-color-lighter);
 }
 .log-row:last-child { border-bottom: none; }
+.log-row time { font-size: 12px; color: var(--crsm-muted); font-variant-numeric: tabular-nums; }
 .action-row {
-  display: flex; align-items: center; gap: 10px;
-  padding: 8px 6px; border-radius: 6px; cursor: pointer;
-  border-bottom: 1px dashed var(--el-border-color-lighter);
+  display: flex; align-items: flex-start; gap: 11px;
+  padding: 12px 2px; border-radius: 5px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+  color: inherit;
+  text-decoration: none;
 }
 .action-row:last-child { border-bottom: none; }
-.action-row:hover { background: var(--el-fill-color-light); }
+.action-row:hover { background: var(--el-fill-color-lighter); }
 .action-text { flex: 1; min-width: 0; }
-.action-title { font-size: 13px; }
+.action-title { font-size: 13px; font-weight: 650; }
 .action-detail { font-size: 12px; color: var(--el-text-color-secondary); margin-top: 2px; }
-.action-go { font-size: 12px; color: var(--el-color-primary); white-space: nowrap; }
+.action-go { margin-top: 4px; color: var(--el-color-primary); }
+
+@media (max-width: 1120px) {
+  .dashboard-panels { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 920px) {
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 380px) {
+  .stat-row { gap: 8px; }
+  .stat-icon { width: 30px; height: 30px; }
+}
 </style>

@@ -35,6 +35,35 @@ beforeEach(async () => {
 })
 
 describe('assistantRepo', () => {
+  it.each([{ name: '' }, { name: '  \t ' }, { studentNo: '' }, { studentNo: '  \t ' }])(
+    '拒绝空白必填字段 %o，新增失败时记录和业务版本不变', async (patch) => {
+      const revision = await getDataRevision()
+      await expect(assistantRepo.add({ ...baseAssistant, ...patch })).rejects.toThrow(/不能为空/)
+      expect(await assistantRepo.count()).toBe(0)
+      expect(await getDataRevision()).toBe(revision)
+    },
+  )
+
+  it('更新不能清空必填字段，失败时不改变记录或版本', async () => {
+    const id = await assistantRepo.add({ ...baseAssistant })
+    const original = await assistantRepo.get(id)
+    const revision = await getDataRevision()
+    for (const patch of [{ name: '  ' }, { studentNo: '\t' }, { name: undefined }, { studentNo: undefined }]) {
+      await expect(assistantRepo.update(id, patch)).rejects.toThrow(/不能为空/)
+      expect(await assistantRepo.get(id)).toEqual(original)
+      expect(await getDataRevision()).toBe(revision)
+    }
+  })
+
+  it('旧窗口更新已删除的助理应报错，不能假成功或推进版本', async () => {
+    const id = await assistantRepo.add({ ...baseAssistant })
+    await assistantRepo.remove(id)
+    const revision = await getDataRevision()
+    await expect(assistantRepo.update(id, { name: '旧窗口编辑' })).rejects.toThrow(/不存在|已删除/)
+    expect(await assistantRepo.get(id)).toBeUndefined()
+    expect(await getDataRevision()).toBe(revision)
+  })
+
   it.each([
     { customMinSections: 1.5 }, { customMinSections: NaN }, { customMinSections: Infinity },
     { customMaxSections: 1.5 }, { customMaxSections: NaN }, { customMaxSections: Infinity },

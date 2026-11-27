@@ -93,22 +93,27 @@ async function doRestore() {
 
 <template>
   <el-card>
-    <template #header>备份与恢复</template>
-    <el-alert
-      type="info"
-      :closable="false"
-      style="margin-bottom: 14px"
-      title="备份把助理、课程、排班、命名快照和排班规则导出为一个 JSON 文件，可用于换机或恢复。恢复前会另存一份当前数据的副本。备份不含原始课表文件。"
-    />
-    <div class="btn-row">
-      <el-button type="primary" :icon="Download" :loading="exporting" @click="doBackup">
-        导出备份
-      </el-button>
-      <input ref="restoreInput" type="file" accept=".json" style="display: none" @change="onRestoreFile" />
-      <el-button type="warning" :icon="UploadFilled" :loading="restoring" @click="restoreInput?.click()">
-        从备份恢复…
-      </el-button>
+    <template #header><h2 class="data-title">备份与恢复</h2></template>
+    <div class="data-options">
+      <section class="data-option">
+        <el-icon class="data-icon" aria-hidden="true"><Download /></el-icon>
+        <div class="data-copy">
+          <h3>保存本机数据</h3>
+          <p>将助理资料、课程、排班、快照和规则保存为一个 JSON 文件，便于留存或换机。</p>
+        </div>
+        <el-button type="primary" :loading="exporting" @click="doBackup">导出备份</el-button>
+      </section>
+      <section class="data-option">
+        <el-icon class="data-icon restore-icon" aria-hidden="true"><UploadFilled /></el-icon>
+        <div class="data-copy">
+          <h3>恢复历史数据</h3>
+          <p>选择已有 JSON 备份，核对内容后替换本机数据。系统会先保留一份恢复副本。</p>
+        </div>
+        <input ref="restoreInput" type="file" accept=".json" hidden @change="onRestoreFile" />
+        <el-button :loading="restoring" @click="restoreInput?.click()">从备份恢复…</el-button>
+      </section>
     </div>
+    <p class="backup-note">备份包含助理个人资料，请妥善保管。原始课表文件需另行保存。</p>
 
     <el-dialog v-model="confirmVisible" title="确认恢复备份" width="520px">
       <template v-if="pendingValidation?.summary">
@@ -153,9 +158,23 @@ async function doRestore() {
 </template>
 
 <style scoped>
-.btn-row {
-  display: flex;
-  gap: 10px;
+.data-title, .data-copy h3 { margin: 0; font-size: 15px; }
+.data-options { display: grid; }
+.data-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 15px 0;
+}
+.data-option + .data-option { border-top: 1px solid var(--crsm-line); }
+.data-icon { width: 40px; height: 40px; border-radius: 8px; background: var(--crsm-accent-soft); color: var(--el-color-primary); font-size: 20px; }
+.restore-icon { background: #edf1f5; color: #4f6277; }
+.data-copy p { margin: 4px 0 0; font-size: 13px; color: var(--crsm-muted); }
+.backup-note { margin: 10px 0 0; padding: 11px 13px; border-radius: 7px; background: #f3f6fa; color: var(--crsm-muted); font-size: 12px; }
+@media (max-width: 520px) {
+  .data-option { grid-template-columns: auto minmax(0, 1fr); }
+  .data-option :deep(.el-button) { grid-column: 2; justify-self: start; }
 }
 .hint-b {
   margin-top: 10px;

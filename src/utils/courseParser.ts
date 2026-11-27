@@ -12,7 +12,7 @@
  * 4. 单元格文本按空行拆成多个课程条目，每条目两行：
  *      第 1 行：（本|研|实）课程号-课程名[班次]（或实验课：批次号-课程名-项目-第N批次）
  *      第 2 行：周次列表,星期N,节次范围,地点,
- * 5. "上课时间暂未确定的课程" 区与无法解析的单元格 → 进入 problems，不静默丢弃。
+ * 5. "上课时间暂未确定的课程" 区单独保留，网格解析问题进入 problems。
  */
 import * as XLSX from 'xlsx-js-style'
 import type { CourseKind } from '../db/schema'
@@ -52,6 +52,8 @@ export interface TimetableParseResult {
   /** 网格中出现的时段标签（供排班配置的时段定义参考） */
   slotLabels: string[]
   courses: ParsedCourse[]
+  /** 学院课表明确列为待定的课程原文，不参与占用计算。 */
+  pendingTimeCourses: string[]
   problems: ParseProblem[]
 }
 
@@ -76,6 +78,7 @@ const DAY_ALIASES: Record<string, number> = {
   '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7,
 }
 const TAG_RE = /^[（(](.+?)[)）](.+)$/
+const PENDING_COURSE_RE = /^.+?\s*[\[［]\s*\d+(?:-\d+)*\s*[\]］]|^[（(][本研实][）)]\s*\d+(?:-\d+)*\s*-\s*\S/
 
 /** 解析信息行：周次列表,星期N,节次,地点 */
 function parseInfoLine(
@@ -156,6 +159,9 @@ function parseCellText(text: string, cell: string, problems: ParseProblem[]): Pa
     }
   }
   flush()
+  if (lines.length && !lines.some(isTitleLine)) {
+    problems.push({ cell, text, reason: '未识别到课程条目（缺少（本/研/实）前缀）' })
+  }
   return courses
 }
 
@@ -228,7 +234,7 @@ export function parseTimetableWorkbook(data: Uint8Array | ArrayBuffer): Timetabl
   // 4. 未确定时间的课程区（表头之前，"上课时间暂未确定的课程"之后）
   //    注意：标签与课程内容在同一行（如 A4=标签、D4:I4=内容），不能整行 continue；
   //    内容是横向合并单元格，按列展开会重复命中，故按文本去重
-  const undeterminedSet = new Set<string>()
+  const pendingTimeCourses = new Set<string>()
   let inUndetermined = false
   for (let r = dims.s.r; r < headerRow; r++) {
     const a = expanded(r, dims.s.c) ?? ''
@@ -236,13 +242,9 @@ export function parseTimetableWorkbook(data: Uint8Array | ArrayBuffer): Timetabl
     if (a.includes('上课时间暂未确定')) inUndetermined = true
     if (!inUndetermined) continue
     for (let c = dims.s.c + 1; c <= dims.e.c; c++) {
-      const v = expanded(r, c)
-      if (v && v.trim() && !v.includes('上课时间暂未确定')) undeterminedSet.add(v.trim())
+      const v = expanded(r, c)?.trim()
+      if (v && PENDING_COURSE_RE.test(v)) pendingTimeCourses.add(v)
     }
-  }
-  const undetermined = [...undeterminedSet]
-  for (const u of undetermined) {
-    problems.push({ text: u, reason: '该课程上课时间暂未确定，未计入空闲时间计算，请人工确认' })
   }
 
   // 5. 时段块：表头以下按 A 列标签切分
@@ -294,5 +296,17 @@ export function parseTimetableWorkbook(data: Uint8Array | ArrayBuffer): Timetabl
     }
   }
 
-  return { studentName, studentNo, semester, slotLabels, courses, problems }
+  // 有待定课程时，只有确实没有排定课程的网格才能按待定课表导入。
+  // 缺少节次行标等损坏可能让上面的遍历完全跳过有内容的星期列。
+  if (!courses.length && pendingTimeCourses.size && !problems.length) {
+    const columns = [...dayCols.keys()]
+    for (let r = headerRow + 1; r <= dims.e.r; r++) {
+      const c = columns.find(col => valueAt(r, col)?.trim())
+      if (c === undefined) continue
+      problems.push({ cell: XLSX.utils.encode_cell({ r, c }), text: valueAt(r, c)!, reason: '星期列有内容，但未识别到节次行标' })
+      break
+    }
+  }
+
+  return { studentName, studentNo, semester, slotLabels, courses, pendingTimeCourses: [...pendingTimeCourses], problems }
 }

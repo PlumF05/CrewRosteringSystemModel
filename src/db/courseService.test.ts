@@ -47,6 +47,31 @@ describe('validateCourseEdit', () => {
 })
 
 describe('增改删与状态重算', () => {
+  it.each([
+    { courseName: ' ' }, { dayOfWeek: 8 }, { sectionText: '' }, { weeksText: '' },
+  ])('服务入口拒绝非法编辑 %j，新增与修改都保留当前数据、状态与版本', async (invalid) => {
+    const id = await assistantRepo.add({ name: '示例学生A', studentNo: '1', identity: 'undergrad' })
+    await addCourse(id, input())
+    const [course] = await courseRepo.listByAssistant(id)
+    const assistant = await assistantRepo.get(id)
+    const revision = await getDataRevision()
+    const logs = await db.operation_log.count()
+    const attempts = await Promise.allSettled([addCourse(id, input(invalid)), updateCourse(course.id!, input(invalid))])
+    expect(attempts.map(attempt => attempt.status)).toEqual(['rejected', 'rejected'])
+    expect(await courseRepo.listByAssistant(id)).toEqual([course])
+    expect(await assistantRepo.get(id)).toEqual(assistant)
+    expect(await getDataRevision()).toBe(revision)
+    expect(await db.operation_log.count()).toBe(logs)
+  })
+
+  it('助理不存在时拒绝新增课程，不能成功写入孤儿记录', async () => {
+    const revision = await getDataRevision()
+    await expect(addCourse(999, input())).rejects.toThrow('助理')
+    expect(await db.course.count()).toBe(0)
+    expect(await db.operation_log.count()).toBe(0)
+    expect(await getDataRevision()).toBe(revision)
+  })
+
   it('新增课程 → 课表状态 ready；版本递增', async () => {
     const id = await assistantRepo.add({ name: '示例学生A', studentNo: '1', identity: 'undergrad' })
     await addCourse(id, input())
@@ -72,6 +97,15 @@ describe('增改删与状态重算', () => {
     await removeCourse(row.id!)
     expect(await courseRepo.listByAssistant(id)).toHaveLength(0)
     expect((await assistantRepo.get(id))?.timetableStatus).toBe('confirmed_empty')
+  })
+
+  it('删除最后一条已排定课程时，保留待定课程和可排班状态', async () => {
+    const pendingTimeCourses = ['合成项目 [5001]']
+    const id = await assistantRepo.add({ name: '示例学生A', studentNo: '1', identity: 'undergrad', pendingTimeCourses })
+    await addCourse(id, input())
+    const [course] = await courseRepo.listByAssistant(id)
+    await removeCourse(course.id!)
+    expect(await assistantRepo.get(id)).toMatchObject({ timetableStatus: 'ready', pendingTimeCourses })
   })
 
   it('修改地点而未编辑备注时保留已有实验批次', async () => {

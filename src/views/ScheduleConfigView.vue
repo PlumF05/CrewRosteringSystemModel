@@ -85,183 +85,145 @@ function removeSection(idx: number) {
 </script>
 
 <template>
-  <el-card>
-    <template #header>排班规则</template>
-    <el-alert
-      v-for="(w, i) in dataWarnings"
-      :key="i"
-      type="warning"
-      show-icon
-      :closable="false"
-      style="margin-bottom: 12px"
-      >{{ w }}</el-alert
-    >
-    <el-form label-width="170px" style="max-width: 680px">
+  <el-alert v-for="warning in dataWarnings" :key="warning" class="rules-warning" type="warning" :closable="false" show-icon>
+    {{ warning }}
+  </el-alert>
+  <el-form label-position="top" class="rules">
+    <el-card class="rule-panel">
+      <template #header><h2>工作时间</h2></template>
       <el-form-item label="排班周期">
-        <el-input-number v-model="form.weekStart" :min="1" :max="30" /> 周
-        <span class="sep">至</span>
-        <el-input-number v-model="form.weekEnd" :min="1" :max="30" /> 周
-      </el-form-item>
-      <el-form-item label="每人最少值班节数">
-        <el-input-number
-          v-model="form.minSectionsPerAssistant"
-          :min="0"
-          :max="40"
-        />
-        节
-      </el-form-item>
-      <el-form-item label="每人最多值班节数">
-        <el-input-number
-          v-model="form.maxSectionsPerAssistant"
-          :min="1"
-          :max="60"
-        />
-        节
-        <div class="hint">
-          如需为个别助理单独设置节数，请在「助理管理」中编辑该助理（个性化值班节数）
+        <div class="paired-inputs">
+          <el-input-number v-model="form.weekStart" aria-label="开始周" :min="1" :max="30" controls-position="right" />
+          <span>至</span>
+          <el-input-number v-model="form.weekEnd" aria-label="结束周" :min="1" :max="30" controls-position="right" />
+          <span>周</span>
         </div>
       </el-form-item>
-      <el-form-item label="同时段最少人数">
-        <el-input-number v-model="form.minPerSlot" :min="0" :max="10" /> 人
-      </el-form-item>
-      <el-form-item label="同时段最多人数">
-        <el-input-number v-model="form.maxPerSlot" :min="1" :max="10" /> 人
-      </el-form-item>
-
       <el-form-item label="工作日">
-        <el-checkbox-group v-model="form.workdays">
-          <el-checkbox
-            v-for="d in DAY_OPTIONS"
-            :key="d.value"
-            :value="d.value"
-            >{{ d.label }}</el-checkbox
-          >
+        <el-checkbox-group v-model="form.workdays" class="workdays">
+          <el-checkbox-button v-for="day in DAY_OPTIONS" :key="day.value" :value="day.value">{{ day.label }}</el-checkbox-button>
         </el-checkbox-group>
       </el-form-item>
-
       <el-form-item label="上班节次区间">
         <div class="sections">
-          <div v-for="(s, i) in form.workSections" :key="i" class="section-row">
-            <el-input
-              v-model="s.label"
-              placeholder="名称"
-              style="width: 90px"
-            />
-            <span>第</span>
-            <el-input-number
-              v-model="s.start"
-              :min="1"
-              :max="13"
-              controls-position="right"
-              style="width: 90px"
-            />
-            <span>~</span>
-            <el-input-number
-              v-model="s.end"
-              :min="1"
-              :max="13"
-              controls-position="right"
-              style="width: 90px"
-            />
-            <span>节</span>
-            <el-button
-              link
-              type="danger"
-              :disabled="form.workSections.length <= 1"
-              @click="removeSection(i)"
-            >
-              删除
-            </el-button>
+          <div v-for="(section, index) in form.workSections" :key="index" class="section-row">
+            <el-input v-model="section.label" :aria-label="'区间 ' + (index + 1) + ' 名称'" placeholder="名称" />
+            <el-input-number v-model="section.start" :aria-label="'区间 ' + (index + 1) + ' 起始节次'" :min="1" :max="13" controls-position="right" />
+            <span>至</span>
+            <el-input-number v-model="section.end" :aria-label="'区间 ' + (index + 1) + ' 结束节次'" :min="1" :max="13" controls-position="right" />
+            <el-button link type="danger" :disabled="form.workSections.length <= 1" @click="removeSection(index)">删除</el-button>
           </div>
-          <el-button link type="primary" @click="addSection"
-            >+ 添加节次区间</el-button
-          >
-          <div class="hint">
-            排班只发生在工作日的这些节次内；默认上午 1~4 节、下午 6~9 节
-          </div>
+          <el-button link type="primary" @click="addSection">＋ 添加节次区间</el-button>
         </div>
       </el-form-item>
+    </el-card>
 
-      <el-form-item label="候选策略">
-        <el-select v-model="form.candidateStrategy" style="width: 320px">
-          <el-option
-            v-for="s in CANDIDATE_STRATEGIES"
-            :key="s.value"
-            :value="s.value"
-            :label="s.label"
-          />
-        </el-select>
-        <div class="hint">
-          {{ CANDIDATE_STRATEGIES.find((s) => s.value === form.candidateStrategy)?.hint }}。策略只改变安排优先级，不会绕过课程/人数/连续性等硬约束。
+    <el-card class="rule-panel">
+      <template #header><h2>值班节数与人数</h2></template>
+      <el-form-item label="每人每周值班节数">
+        <div class="paired-inputs">
+          <el-input-number v-model="form.minSectionsPerAssistant" aria-label="每人最少值班节数" :min="0" :max="40" controls-position="right" />
+          <span>至</span>
+          <el-input-number v-model="form.maxSectionsPerAssistant" aria-label="每人最多值班节数" :min="1" :max="60" controls-position="right" />
+          <span>节</span>
+        </div>
+        <span class="hint">个别助理的节数可在「助理管理」单独设置。</span>
+      </el-form-item>
+      <el-form-item label="每节在岗人数">
+        <div class="paired-inputs">
+          <el-input-number v-model="form.minPerSlot" aria-label="同时段最少人数" :min="0" :max="10" controls-position="right" />
+          <span>至</span>
+          <el-input-number v-model="form.maxPerSlot" aria-label="同时段最多人数" :min="1" :max="10" controls-position="right" />
+          <span>人</span>
         </div>
       </el-form-item>
-
-      <el-form-item label="排班模式">
-        <el-radio-group v-model="form.uniformMode">
-          <el-radio :value="false">各周独立排班（按每周课程分别计算）</el-radio>
-          <el-radio :value="true"
-            >各周排班相同（任一周有课即占用，复制到全部周）</el-radio
-          >
-        </el-radio-group>
-      </el-form-item>
-
-      <el-form-item label="课程占用过滤">
-        <el-checkbox v-model="form.countTheory"
-          >理论课（（本）/（研））计入占用</el-checkbox
-        >
-        <el-checkbox v-model="form.countExperiment"
-          >实验课（（实））计入占用</el-checkbox
-        >
-      </el-form-item>
-
       <el-form-item label="最少连续值班节数">
-        <el-input-number
-          v-model="form.minConsecutiveSections"
-          :min="1"
-          :max="8"
-        />
-        节
-        <div class="hint">
-          大于 1 时，孤立的单节值班不会被安排。例：某助理第 9~10
-          节有课、最少连续 2 节时， 第 11 节（其可值班连续段仅剩 1
-          节）不会排给他
+        <div class="paired-inputs">
+          <el-input-number v-model="form.minConsecutiveSections" aria-label="最少连续值班节数" :min="1" :max="8" controls-position="right" />
+          <span>节</span>
         </div>
+        <span class="hint">设为 2 节及以上时，自动排班会避开不足该长度的班次。</span>
       </el-form-item>
+    </el-card>
 
-      <el-form-item label="每日均衡排班">
-        <el-switch v-model="form.balanceDaily" />
-        <div class="hint">
-          开启后尽量平均每日排班，避免出现某天无人值班。例：周一至周四已排妥而周五无人，
-          则在"不违反课程/工时/人数/连续性约束"的前提下调整，使周五也有人值班。<br />
+    <el-card class="rule-panel strategy-panel">
+      <template #header><h2>排班策略</h2></template>
+      <div class="strategy-fields">
+        <div>
+          <el-form-item label="排班模式">
+            <el-radio-group v-model="form.uniformMode" class="mode-options">
+              <el-radio :value="false">各周独立排班</el-radio>
+              <el-radio :value="true">各周排班相同</el-radio>
+            </el-radio-group>
+            <span class="hint">{{ form.uniformMode ? "按整个周期的课程占用生成一份统一安排。" : "按每周课表分别计算可用班次。" }}</span>
+          </el-form-item>
+          <el-form-item label="课程占用">
+            <el-checkbox v-model="form.countTheory">理论课计入占用</el-checkbox>
+            <el-checkbox v-model="form.countExperiment">实验课计入占用</el-checkbox>
+          </el-form-item>
         </div>
-      </el-form-item>
+        <div>
+          <el-form-item label="候选策略">
+            <el-select v-model="form.candidateStrategy" class="rule-select">
+              <el-option v-for="strategy in CANDIDATE_STRATEGIES" :key="strategy.value" :value="strategy.value" :label="strategy.label" />
+            </el-select>
+            <span class="hint">{{ CANDIDATE_STRATEGIES.find((strategy) => strategy.value === form.candidateStrategy)?.hint }}。</span>
+          </el-form-item>
+          <el-form-item label="每日均衡排班">
+            <el-switch v-model="form.balanceDaily" />
+            <span class="hint">在符合排班约束时，优先改善无人值班的工作日。</span>
+          </el-form-item>
+        </div>
+      </div>
+    </el-card>
 
-      <el-form-item>
-        <el-button type="primary" :loading="saving" @click="save"
-          >保存规则</el-button
-        >
-        <el-button @click="resetDefaults">恢复默认</el-button>
-      </el-form-item>
-    </el-form>
-  </el-card>
+    <div class="rule-actions">
+      <el-button @click="resetDefaults">恢复默认</el-button>
+      <el-button type="primary" :loading="saving" @click="save">保存规则</el-button>
+    </div>
+  </el-form>
 </template>
 
 <style scoped>
-.sep {
-  margin: 0 10px;
+.rules-warning { margin-bottom: 12px; }
+.rules {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+  max-width: 1050px;
 }
-.hint {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-  width: 100%;
+.rule-panel h2 { margin: 0; font-size: 15px; }
+.rule-panel :deep(.el-form-item:last-child) { margin-bottom: 0; }
+.rule-panel :deep(.el-form-item__label) { font-weight: 650; }
+.rule-panel :deep(.el-form-item__content) { line-height: 1.5; }
+.paired-inputs { display: flex; align-items: center; gap: 7px; }
+.paired-inputs :deep(.el-input-number) { width: clamp(70px, 10vw, 95px); }
+.hint { width: 100%; margin-top: 5px; color: var(--crsm-muted); font-size: 12px; }
+.workdays { display: flex; flex-wrap: wrap; gap: 5px; }
+.workdays :deep(.el-checkbox-button__inner) { padding-inline: 9px; border: 1px solid var(--el-border-color); border-radius: 6px; }
+.workdays :deep(.is-checked .el-checkbox-button__inner) {
+  background: var(--crsm-accent-soft);
+  border-color: #b8c7eb;
+  color: var(--el-color-primary-dark-2);
+  box-shadow: none;
 }
-.sections {
-  width: 100%;
-}
+.sections { width: 100%; }
 .section-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(65px, 104px) minmax(62px, 88px) auto minmax(62px, 88px) auto;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
+  gap: 6px;
+  margin-bottom: 7px;
+}
+.section-row :deep(.el-input-number) { width: 100%; }
+.strategy-panel, .rule-actions { grid-column: 1 / -1; }
+.strategy-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.mode-options { column-gap: 12px; }
+.mode-options :deep(.el-radio) { margin: 0; }
+.rule-select { max-width: 295px; }
+.rule-actions { display: flex; justify-content: flex-end; }
+@media (max-width: 745px) {
+  .rules, .strategy-fields { grid-template-columns: minmax(0, 1fr); }
 }
 </style>
