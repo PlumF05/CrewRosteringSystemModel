@@ -8,12 +8,12 @@
 import { readFileSync, existsSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { scheduleAll } from '../src/algorithms/greedy'
-import { improveWeek } from '../src/algorithms/improve'
-import { evaluateAllWeeks } from '../src/algorithms/evaluate'
-import { DEFAULT_RULES } from '../src/algorithms/types'
-import { parseTimetableWorkbook } from '../src/utils/courseParser'
-import type { CourseInput } from '../src/algorithms/types'
+import { scheduleAll } from '../../src/algorithms/greedy'
+import { improveWeek } from '../../src/algorithms/improve'
+import { evaluateAllWeeks } from '../../src/algorithms/evaluate'
+import { DEFAULT_RULES } from '../../src/algorithms/types'
+import { parseTimetableWorkbook } from '../../src/spreadsheets/courseParser'
+import type { CourseInput } from '../../src/algorithms/types'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -74,7 +74,7 @@ console.log(`合计：${total.toFixed(0)} ms（口径 ≤ 5000 ms）→ ${total 
 console.log(`结果：${totalAssignments} 条安排 / 合法=${legal} / 缺口时段 ${unmetTotal}/${totalSlots}`)
 
 // ---- ② 课表解析 ----
-const SAMPLE = resolve(here, '../samples/示例学生A.xlsx')
+const SAMPLE = resolve(here, '../../samples/示例学生A.xlsx')
 let parsePassed = false
 if (existsSync(SAMPLE)) {
   const data = new Uint8Array(readFileSync(SAMPLE))

@@ -25,17 +25,17 @@ import type { ScheduleJobResult } from '../workers/scheduleJob'
 import ManualAdjustDialog from '../components/ManualAdjustDialog.vue'
 import ScheduleSnapshotsCard from '../components/ScheduleSnapshotsCard.vue'
 import { getAdjustHistory, undoRedoAdjust, type AdjustHistory } from '../db/manualAdjustService'
-import type { ExportInput } from '../utils/scheduleExport'
-import { isTauri, saveXlsx } from '../utils/fileAccess'
-import { diffWeekSchedule } from '../utils/scheduleDiff'
-import { buildSaveWeeks } from '../utils/scheduleSave'
+import type { ExportInput } from '../spreadsheets/scheduleExport'
+import { isTauri, saveXlsx } from '../platform/fileAccess'
+import { diffWeekSchedule } from '../schedule/scheduleDiff'
+import { buildSaveWeeks } from '../schedule/scheduleSave'
 import {
   collectGridDays,
   collectGridKeys,
   collectGridWeeks,
   DAY_LABELS as GRID_DAY_LABELS,
   type GridKey,
-} from '../utils/scheduleGrid'
+} from '../schedule/scheduleGrid'
 
 const route = useRoute()
 const rules = ref<SchedulingRules>(JSON.parse(JSON.stringify(normalizeRules(null))))
@@ -87,7 +87,7 @@ async function doExportMultiWeek() {
     const y = new Date()
     const stamp = `${y.getFullYear()}${String(y.getMonth() + 1).padStart(2, '0')}${String(y.getDate()).padStart(2, '0')}`
     const fileName = `排班表-第${weeks[0].weekNo}-${weeks[weeks.length - 1].weekNo}周-${stamp}.xlsx`
-    const { buildMultiWeekFileBuffer } = await import('../utils/scheduleExport')
+    const { buildMultiWeekFileBuffer } = await import('../spreadsheets/scheduleExport')
     const buffer = buildMultiWeekFileBuffer(
       {
         rules: exportRules,
@@ -449,7 +449,7 @@ async function doExport() {
       ElMessage.error(`第 ${selectedWeek} 周暂无排班记录，无法导出`)
       return
     }
-    const { buildScheduleFileBuffer, exportScheduleFile, scheduleFileName } = await import('../utils/scheduleExport')
+    const { buildScheduleFileBuffer, exportScheduleFile, scheduleFileName } = await import('../spreadsheets/scheduleExport')
     const fileName = scheduleFileName(selectedWeek)
     const input: ExportInput = {
       weekNo: selectedWeek,

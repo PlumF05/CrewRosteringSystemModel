@@ -17,15 +17,15 @@ class LearningBundleTests(unittest.TestCase):
         shutil.copyfile(pathlib.Path(__file__).with_name("build-learning-html.py"), self.script)
         sources = {
             "docs/README.md": "# 文档导航\n现行资料导航",
-            "docs/PROJECT-GUIDE.md": "# 项目指导书\n[术语](../GLOSSARY.md)",
+            "docs/PROJECT-GUIDE.md": "# 项目指导书\n[术语](GLOSSARY.md)",
             "docs/LEARNING-GUIDE.md": "# 学习路线\n仓库学习路线唯一标记",
-            "GLOSSARY.md": "# 术语\n词汇表",
+            "docs/GLOSSARY.md": "# 术语\n词汇表",
             "docs/implementation/ACCEPTANCE.md": "# 验收\npending",
             "docs/implementation/VERIFICATION.md": "# 验证\n[检查](../reviews/example.md)",
             "docs/reviews/example.md": "# 检查证据",
             "docs/troubleshooting.md": "# 排障",
-            "docs/ADR-001.md": "# 存储选型",
-            "docs/ADR-002.md": "# 框架选型",
+            "docs/adr/ADR-001.md": "# 存储选型",
+            "docs/adr/ADR-002.md": "# 框架选型",
             "docs/adr/0001-retain-frontend-desktop.md": "# 保留纯前端",
         }
         for relative, text in sources.items():
@@ -53,7 +53,7 @@ class LearningBundleTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         output = (self.root / "docs/learning-bundle.html").read_text(encoding="utf-8")
         self.assertTrue('href="reviews/example.md"' in output, "nested document link was not rebased")
-        self.assertIn('href="../GLOSSARY.md"', output)
+        self.assertIn('href="GLOSSARY.md"', output)
 
     def test_runs_from_other_directory_with_explicit_output(self):
         output = pathlib.Path(self.temp.name) / "export" / "bundle.html"

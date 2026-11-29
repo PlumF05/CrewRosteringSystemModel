@@ -13,10 +13,26 @@ export default defineConfig(() => ({
     vue(),
     // S6/FE-22：Element Plus 按需引入——模板里的 el-* 组件与 ElMessage 等 API
     // 只打包实际用到的部分（此前全量进首屏，入口 ~1MB）。生成的
-    // auto-imports.d.ts / components.d.ts 已加入 .gitignore？否——提交以便类型检查。
-    AutoImport({ resolvers: [ElementPlusResolver()] }),
-    Components({ resolvers: [ElementPlusResolver()] }),
+    // 生成的声明随仓库保存，首次运行构建也能先通过类型检查。
+    AutoImport({ dts: "src/types/auto-imports.d.ts", resolvers: [ElementPlusResolver()] }),
+    Components({ dts: "src/types/components.d.ts", resolvers: [ElementPlusResolver()] }),
   ],
+
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              // 单独打包旧格式编码表，随 Excel 操作按需加载，保留原有解析兼容性。
+              name: "xlsx-codepages",
+              test: /[\\/]node_modules[\\/]xlsx-js-style[\\/]dist[\\/]cpexcel\.js$/,
+            },
+          ],
+        },
+      },
+    },
+  },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

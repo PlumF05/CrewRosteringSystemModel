@@ -19,7 +19,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { Plus, Upload } from "@element-plus/icons-vue";
-import WeeklyTimetable from "../components/WeeklyTimetable.vue";
+import WeeklyTimetable from "../components/timetable/WeeklyTimetable.vue";
 import { assistantRepo, courseRepo } from "../db/repositories";
 import { StaleDataError } from "../db/dataRevision";
 import { importParsedTimetable } from "../db/importService";
@@ -35,10 +35,10 @@ import {
   type CourseEditInput,
 } from "../db/courseService";
 import type { Assistant, Course, Identity } from "../db/schema";
-import type { ParseProblem, ParsedCourse } from "../utils/courseParser";
-import { DAY_LABELS } from "../utils/scheduleGrid";
+import type { ParseProblem, ParsedCourse } from "../spreadsheets/courseParser";
+import { DAY_LABELS } from "../schedule/scheduleGrid";
 import { formatWeekRanges } from "../utils/weekParser";
-import { isTauri, openXlsxMultiple } from "../utils/fileAccess";
+import { isTauri, openXlsxMultiple } from "../platform/fileAccess";
 import { IDENTITY_LABEL } from "../utils/dict";
 
 const router = useRouter();
@@ -328,7 +328,7 @@ async function handleBuffer(buf: ArrayBuffer) {
   importing.value = true;
   lastImport.value = null;
   try {
-    const { parseTimetableWorkbook } = await import("../utils/courseParser");
+    const { parseTimetableWorkbook } = await import("../spreadsheets/courseParser");
     const result = parseTimetableWorkbook(new Uint8Array(buf));
     const outcome = await importParsedTimetable(result);
 

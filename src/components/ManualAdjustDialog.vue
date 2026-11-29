@@ -6,7 +6,7 @@ import {
   readManualAdjustContext, previewManualPlacement, StaleDataError,
   type ManualAdjustContext, type ManualPlacement, type ManualOpResult,
 } from '../db/manualAdjustService'
-import { collectGridDays, collectGridKeys, DAY_LABELS } from '../utils/scheduleGrid'
+import { collectGridDays, collectGridKeys, DAY_LABELS } from '../schedule/scheduleGrid'
 import { sectionOrdinal } from '../utils/sectionOrder'
 import type { DutySchedule } from '../db/schema'
 

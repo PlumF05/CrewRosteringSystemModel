@@ -13,7 +13,7 @@
  * 每个文件的落库沿用 importTimetableForStudent 的单事务原子语义（V-011）。
  */
 import { importParsedTimetable } from './importService'
-import type { TimetableParseResult } from '../utils/courseParser'
+import type { TimetableParseResult } from '../spreadsheets/courseParser'
 
 export interface BatchFileInput {
   fileName: string
@@ -70,7 +70,7 @@ export async function importTimetableBatch(
   if (files.length > BATCH_LIMITS.maxFiles) {
     throw new Error(`单次批量最多 ${BATCH_LIMITS.maxFiles} 个文件（当前 ${files.length} 个），请分批导入`)
   }
-  const { parseTimetableWorkbook } = await import('../utils/courseParser')
+  const { parseTimetableWorkbook } = await import('../spreadsheets/courseParser')
 
   const seenHash = new Map<string, string>() // 摘要 → 首次出现的文件名
   const ownerByStudentNo = new Map<string, string>() // 学号 → 首次成功导入的文件名

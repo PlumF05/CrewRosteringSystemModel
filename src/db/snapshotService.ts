@@ -14,7 +14,7 @@ import { operationLogRepo, now } from './repositories'
 import { withDataRevision } from './dataRevision'
 import { evaluateSchedule } from '../algorithms/evaluate'
 import { normalizeRules, type Assignment, type CourseInput, type SchedulingRules } from '../algorithms/types'
-import { diffWeekSchedule } from '../utils/scheduleDiff'
+import { diffWeekSchedule } from '../schedule/scheduleDiff'
 import type { ScheduleSnapshot } from './schema'
 
 const ADJUST_JOURNAL_KEY = 'adjustJournal'

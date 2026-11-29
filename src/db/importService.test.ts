@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto'
 import { db } from './database'
 import { assistantRepo, courseRepo, operationLogRepo } from './repositories'
 import { importTimetableForStudent } from './importService'
-import type { ParsedCourse } from '../utils/courseParser'
+import type { ParsedCourse } from '../spreadsheets/courseParser'
 
 /**
  * 课程表导入归档服务单元测试（SRS F05 导入侧，2026-09-13 修订）。

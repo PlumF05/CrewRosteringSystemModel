@@ -1,6 +1,6 @@
 # 学院行政办助理排班系统（CRSM）
 
-> 版本 **v0.1** ｜ 作者 **PlumF** ｜ 仓库 [PlumF05/CrewRosteringSystemModel](https://github.com/PlumF05/CrewRosteringSystemModel) ｜ [变更记录](CHANGELOG.md)
+> 版本 **v0.2.0** ｜ 作者 **PlumF** ｜ 仓库 [PlumF05/CrewRosteringSystemModel](https://github.com/PlumF05/CrewRosteringSystemModel) ｜ [变更记录](CHANGELOG.md)
 
 面向学院行政办的学生助理排班工具：导入学生课程表 → 按规则自动排班 → 一键导出排班表。
 Windows 单机桌面应用（Tauri），**业务数据保存在本机，核心功能离线运行，无后端服务**。
@@ -70,7 +70,7 @@ npm run tauri build  # 打包安装包
 打包产物：
 
 - 可执行文件：`src-tauri/target/release/crsm.exe`
-- 安装包：`src-tauri/target/release/bundle/nsis/CRSM_0.1.0_x64-setup.exe`
+- 打包后生成 `src-tauri/target/release/bundle/nsis/CRSM_0.2.0_x64-setup.exe`。
 
 Windows 下运行中的 Vite 可能锁定 Rolldown 原生模块，导致 `npm ci` 报 `EPERM/EBUSY`。关闭相应开发服务后再安装；不要删除业务数据库。项目未配置独立 ESLint 检查，`npm run typecheck` 同时检查应用、测试和 TypeScript 脚本，`npm run build` 先调用该检查再构建。当前 CI 运行安装、仓库候选检查、测试、类型构建和性能门槛，尚无持续浏览器 E2E 或原生安装自动化。
 
@@ -89,18 +89,14 @@ CRSM/
 │  │  ├─ database.ts          Dexie 实例与版本迁移（v1→v4）
 │  │  ├─ repositories.ts      六组仓储（助理/课程/排班/快照/配置/日志）
 │  │  └─ importService.ts     课程表导入的归档编排（两条分支收口）
-│  ├─ utils/                  纯工具层
-│  │  ├─ sectionOrder.ts      节次序号轴（单一数据源）
-│  │  ├─ weekParser.ts        周次解析（区间 / 单双周 / 多段）
-│  │  ├─ courseParser.ts      课程表 xlsx 解析
-│  │  ├─ scheduleExport.ts    排班表 xlsx 导出（含版式）
-│  │  ├─ snapshotExport.ts    历史快照导出（固定姓名/规则，不含电话）
-│  │  ├─ scheduleGrid.ts      网格行列骨架（当前规则 ∪ 已写入数据）
-│  │  ├─ scheduleDiff.ts      重排前后差异对比
-│  │  ├─ fileAccess.ts        文件对话框封装（Tauri / 浏览器双环境）
-│  │  └─ dict.ts              枚举 → 中文文案
+│  ├─ spreadsheets/           课表解析、带样式排班导出和快照导出
+│  ├─ schedule/               排班网格、差异对比与保存数据转换
+│  ├─ platform/               Tauri 文件对话框与浏览器回退
+│  ├─ utils/                  周次、节次序号和枚举文案
+│  ├─ types/                  Vite 插件生成的类型声明
 │  ├─ views/                  六个页面（仪表盘/助理/课程表/配置/排班表/数据管理）
 │  ├─ components/             表单、帮助、手调对话框与快照卡片
+│  │  └─ timetable/           周课表组件与网格排布
 │  ├─ layouts/MainLayout.vue  侧栏 + 顶栏 + 帮助入口
 │  ├─ router/index.ts         路由表（hash 模式）
 │  ├─ meta.ts                 应用元信息（版本/作者/仓库，单一数据源）
@@ -113,7 +109,8 @@ CRSM/
 │  ├─ tauri.conf.json         窗口、构建命令、打包目标与版本
 │  └─ icons/                  应用图标（含 NSIS/Store 各尺寸）
 ├─ samples/                   **脱敏**课程表样例（解析器集成测试夹具）
-├─ docs/                      工程文档（见下方文档索引）
+├─ scripts/                   仓库检查、性能基准与学习文档汇编
+├─ docs/                      现行工程文档，archive/ 收纳旧 Web 方案和基线
 └─ public/                    静态资源
 ```
 
@@ -140,23 +137,13 @@ CRSM/
 - **仓库内的课程表**：真实课程表不提交源码仓库（`.gitignore` 忽略 `*.xlsx`，只例外允许 `samples/`）。样例使用示例姓名、测试学号及脱敏教师/制作者信息，保留课程/周次/节次等解析数据。新样例仍需检查单元格与文档属性，忽略规则本身不能证明脱敏。
 - **提交前检查**：先运行 `npm run check:repo`，暂存后再运行 `npm run check:repo -- --staged` 检查完整待提交索引。它检查候选文件及样例中的已知敏感形状，不替代人工阅读、图片核对或完整 Git 历史审查。真实业务备份、课表和工具浏览器资料不应上传仓库。
 
-## 文档索引
+## 文档入口
 
-| 文档                                                   | 说明                                                                                 |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------ |
-| [CHANGELOG.md](CHANGELOG.md)                           | 变更记录：当前版本 v0.1 的新增 / 修复 / 变更 / 已知限制                              |
-| [docs/SRS.md](docs/SRS.md)                             | 软件需求规格说明书：功能需求（F01~F08）、非功能需求、数据模型、附录 A 课程表格式定义 |
-| [docs/ADR-001.md](docs/ADR-001.md)                     | 架构决策 001：本地存储选型（IndexedDB vs SQLite）、应用打包方式（Web vs Tauri）      |
-| [docs/ADR-002.md](docs/ADR-002.md)                     | 架构决策 002：前端框架、IndexedDB 封装、排班算法、撤销/重做机制；含逐次修订记录      |
-| [docs/troubleshooting.md](docs/troubleshooting.md)     | 排错手册 T-001~T-015：15 个历史缺陷与设计陷阱（含根因、解决方式与教训）              |
-| [docs/LEARNING-GUIDE.md](docs/LEARNING-GUIDE.md)       | 工程约定与学习路线：文档先行、分层纪律、提交规范、测试基线                           |
-| [docs/PROJECT-GUIDE.md](docs/PROJECT-GUIDE.md)         | 面向初学者的代码导读、数据模型和业务调用链                                      |
-| [docs/README.md](docs/README.md)                     | 文档导航：现行目标、学习材料、验证证据与历史记录的区别                           |
-| [检查记录目录](docs/reviews/)                        | 按日期保留缺陷证据、修复范围、运行结果及截图；最新状态查验证台账                   |
+项目需求、代码导读、验收记录、排障手册和历史资料集中在 [文档导航](docs/README.md)。
 
 ## 开发约定
 
-1. **文档先行**：需求或架构变更先改 `docs/SRS.md` / `docs/ADR-002.md`，再改代码。
+1. **文档先行**：先更新相关需求或架构决策，再改代码。需求见 [SRS](docs/SRS.md)，架构决策见 [ADR 目录](docs/adr/)。
 2. **分层纪律**：纯函数层不得依赖框架；UI 不直接操作数据库。
 3. **验证基线**：仓库候选检查、`npm test`、`npm run typecheck` 与 `npm run build` 必须通过；暂存后复查完整索引。
 4. **提交规范**：约定式提交（feat / fix / docs / test / chore）。
@@ -169,7 +156,7 @@ CRSM/
 
 ## 作者
 
-**PlumF** ｜ 版本 v0.1 ｜ 仓库：[PlumF05/CrewRosteringSystemModel](https://github.com/PlumF05/CrewRosteringSystemModel)
+**PlumF** ｜ 仓库 [PlumF05/CrewRosteringSystemModel](https://github.com/PlumF05/CrewRosteringSystemModel)
 
 ## 许可证
 

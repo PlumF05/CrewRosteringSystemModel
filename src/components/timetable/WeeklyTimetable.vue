@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ArrowLeft, ArrowRight } from '@element-plus/icons-vue'
-import type { Course } from '../db/schema'
-import { DAY_LABELS } from '../utils/scheduleGrid'
-import { SECTION_SEQUENCE } from '../utils/sectionOrder'
-import { formatWeekRanges } from '../utils/weekParser'
-import { buildTimetableWeek } from '../utils/weeklyTimetable'
+import type { Course } from '../../db/schema'
+import { DAY_LABELS } from '../../schedule/scheduleGrid'
+import { SECTION_SEQUENCE } from '../../utils/sectionOrder'
+import { formatWeekRanges } from '../../utils/weekParser'
+import { buildTimetableWeek } from './weeklyTimetable'
 
 const props = defineProps<{ courses: Course[] }>()
 const emit = defineEmits<{ edit: [course: Course] }>()

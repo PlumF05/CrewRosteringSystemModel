@@ -19,9 +19,9 @@
  */
 import * as XLSX from 'xlsx-js-style'
 import { SECTION_TIME, formatSectionLabel, type SchedulingRules } from '../algorithms/types'
-import { collectGridDays, collectGridKeys, DAY_LABELS } from './scheduleGrid'
-import { weekInRanges } from './weekParser'
-import { sectionOrdinal, sectionOrdinalRange } from './sectionOrder'
+import { collectGridDays, collectGridKeys, DAY_LABELS } from '../schedule/scheduleGrid'
+import { weekInRanges } from '../utils/weekParser'
+import { sectionOrdinal, sectionOrdinalRange } from '../utils/sectionOrder'
 
 export interface ExportInput {
   weekNo: number

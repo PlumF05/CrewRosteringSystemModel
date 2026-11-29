@@ -10,7 +10,7 @@
 import { ref } from 'vue'
 import { Download, UploadFilled } from '@element-plus/icons-vue'
 import { createBackup, restoreBackup, validateBackup, type BackupValidation } from '../db/backupService'
-import { isTauri, saveJson } from '../utils/fileAccess'
+import { isTauri, saveJson } from '../platform/fileAccess'
 
 const exporting = ref(false)
 const restoring = ref(false)

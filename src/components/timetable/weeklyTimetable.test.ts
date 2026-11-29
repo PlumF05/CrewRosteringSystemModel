@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { Course } from '../db/schema'
-import { parseWeekList } from './weekParser'
+import type { Course } from '../../db/schema'
+import { parseWeekList } from '../../utils/weekParser'
 import { buildTimetableWeek } from './weeklyTimetable'
 
 function course(courseName: string, overrides: Partial<Course> = {}): Course {

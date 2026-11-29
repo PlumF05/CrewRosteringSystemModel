@@ -2,7 +2,7 @@
  * Read-only probes for the legacy TypeScript scheduling implementation.
  * Archived probe for the 2026-10-26 baseline, not a test of the current implementation.
  * Run only against the matching legacy source checkout.
- * Archived location: docs/plans/archive/baseline-2026-10-26/audit-baseline.mjs
+ * Archived location: docs/archive/2026-10-26/baseline/audit-baseline.mjs
  * No production data, database, workbook, or application source is modified.
  * Exit code 0 means the probes executed, not that every observation is correct.
  * The JSON deliberately records defects rather than asserting defects as desired behavior.

@@ -14,7 +14,7 @@ import { assistantRepo, configRepo, dutyScheduleRepo } from './repositories'
 import { readScheduleInputs, saveFullCycle, type SaveWeekInput } from './scheduleService'
 import { StaleDataError, getDataRevision } from './dataRevision'
 import { importTimetableForStudent } from './importService'
-import type { ParsedCourse } from '../utils/courseParser'
+import type { ParsedCourse } from '../spreadsheets/courseParser'
 
 const week = (weekNo: number, rows: Array<[number, string, number]>) => ({
   weekNo,

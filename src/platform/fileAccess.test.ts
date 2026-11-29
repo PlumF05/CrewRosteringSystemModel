@@ -36,7 +36,19 @@ describe('原生文件保存', () => {
   })
 })
 
-describe('原生批量文件选择', () => {
+describe('原生文件选择', () => {
+  it('单选使用 Excel 筛选器，取消后不读取文件', async () => {
+    const { openXlsx } = await import('./fileAccess')
+    const selected = 'D:\\synthetic\\A.xlsx'
+    const bytes = new Uint8Array([1, 2])
+    open.mockResolvedValueOnce(selected).mockResolvedValueOnce(null)
+    readFile.mockResolvedValue(bytes)
+
+    expect(await openXlsx()).toEqual({ name: 'A.xlsx', data: bytes })
+    expect(await openXlsx()).toBeNull()
+    expect(open).toHaveBeenCalledWith({ multiple: false, filters: [{ name: 'Excel 工作簿', extensions: ['xlsx'] }] })
+    expect(readFile).toHaveBeenCalledExactlyOnceWith(selected)
+  })
   it('惰性模式选择后不读取文件，仅在对应读取器执行时访问所选路径', async () => {
     const { openXlsxMultiple } = await import('./fileAccess')
     open.mockResolvedValue(['D:\\synthetic\\A.xlsx', 'D:\\synthetic\\B.xlsx'])

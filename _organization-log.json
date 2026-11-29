@@ -1,0 +1,362 @@
+{
+  "date": "2026-11-29",
+  "baseCommit": "427230ddc4c1456fb2561a13bd2123e06f37cc0a",
+  "preexistingEdits": [
+    {
+      "file": "vite.config.ts",
+      "sha256Before": "e086a7dec5780d3b981a25e304d5fc7bef422afc20154d7ebd27090777a461a6"
+    },
+    {
+      "file": "docs/implementation/TASKS.md",
+      "sha256Before": "ca26c2833a71eff586036908ad05f8f63fd72f775d42b94f0049c6bd18895a34"
+    },
+    {
+      "file": "docs/implementation/VERIFICATION.md",
+      "sha256Before": "4f9d4a1423ad3b100570b8dc602a600c388f7fb7775fc4982a602d639690c7d2"
+    }
+  ],
+  "moves": [
+    {
+      "from": "src/utils/courseParser.ts",
+      "to": "src/spreadsheets/courseParser.ts",
+      "sha256Before": "dc85302ac89c117a3de8cb89a72df601703446beea13cd674a10b9381f14e187",
+      "sha256AfterMove": "dc85302ac89c117a3de8cb89a72df601703446beea13cd674a10b9381f14e187",
+      "sha256Final": "51f81dc610fe3bc5419f67a6e38923a4588d5422d237e15631f3610f0fbd5d60"
+    },
+    {
+      "from": "src/utils/courseParser.test.ts",
+      "to": "src/spreadsheets/courseParser.test.ts",
+      "sha256Before": "ee3a14a02d625ab1183aaf2e20b2e0079e51175d2e63ff50504fc2aaff22829a",
+      "sha256AfterMove": "ee3a14a02d625ab1183aaf2e20b2e0079e51175d2e63ff50504fc2aaff22829a",
+      "sha256Final": "ee3a14a02d625ab1183aaf2e20b2e0079e51175d2e63ff50504fc2aaff22829a"
+    },
+    {
+      "from": "src/utils/scheduleExport.ts",
+      "to": "src/spreadsheets/scheduleExport.ts",
+      "sha256Before": "c33cf4652ce1915d695399177d031b435d8b3a37f10e0b1c908964db6c8dc3ea",
+      "sha256AfterMove": "c33cf4652ce1915d695399177d031b435d8b3a37f10e0b1c908964db6c8dc3ea",
+      "sha256Final": "93d5fc5d2421f487790ceb04c98345a60885f888fee14ac7055d185e1abe16da"
+    },
+    {
+      "from": "src/utils/scheduleExport.test.ts",
+      "to": "src/spreadsheets/scheduleExport.test.ts",
+      "sha256Before": "3c38b13f24969637234b6326e6354bd95c5772e87ba05573e8f75b4bad20edfd",
+      "sha256AfterMove": "3c38b13f24969637234b6326e6354bd95c5772e87ba05573e8f75b4bad20edfd",
+      "sha256Final": "3c38b13f24969637234b6326e6354bd95c5772e87ba05573e8f75b4bad20edfd"
+    },
+    {
+      "from": "src/utils/snapshotExport.ts",
+      "to": "src/spreadsheets/snapshotExport.ts",
+      "sha256Before": "1c535ad1283d9330ec9d623639decf176e6b3ef83d9f8317853ac9c25c78944e",
+      "sha256AfterMove": "1c535ad1283d9330ec9d623639decf176e6b3ef83d9f8317853ac9c25c78944e",
+      "sha256Final": "1c535ad1283d9330ec9d623639decf176e6b3ef83d9f8317853ac9c25c78944e"
+    },
+    {
+      "from": "src/utils/scheduleGrid.ts",
+      "to": "src/schedule/scheduleGrid.ts",
+      "sha256Before": "f85a8771899a5f1090aa96f29cfbc4ade558e26431ad09b750dd996cb45b467a",
+      "sha256AfterMove": "f85a8771899a5f1090aa96f29cfbc4ade558e26431ad09b750dd996cb45b467a",
+      "sha256Final": "f85a8771899a5f1090aa96f29cfbc4ade558e26431ad09b750dd996cb45b467a"
+    },
+    {
+      "from": "src/utils/scheduleGrid.test.ts",
+      "to": "src/schedule/scheduleGrid.test.ts",
+      "sha256Before": "5703ce5a9d1ec5985ae18ae79c5fad79fda8e10804111a05ec15e27a7785a8a1",
+      "sha256AfterMove": "5703ce5a9d1ec5985ae18ae79c5fad79fda8e10804111a05ec15e27a7785a8a1",
+      "sha256Final": "5703ce5a9d1ec5985ae18ae79c5fad79fda8e10804111a05ec15e27a7785a8a1"
+    },
+    {
+      "from": "src/utils/scheduleDiff.ts",
+      "to": "src/schedule/scheduleDiff.ts",
+      "sha256Before": "e4092dba93b20b6eafc82b173934c636cc846ac6d2d86f1c96211ca76afb7971",
+      "sha256AfterMove": "e4092dba93b20b6eafc82b173934c636cc846ac6d2d86f1c96211ca76afb7971",
+      "sha256Final": "e4092dba93b20b6eafc82b173934c636cc846ac6d2d86f1c96211ca76afb7971"
+    },
+    {
+      "from": "src/utils/scheduleDiff.test.ts",
+      "to": "src/schedule/scheduleDiff.test.ts",
+      "sha256Before": "9fc67688eed8777b42d3495d3d1a3ea2da16dc747beed5b1074ee54981f5a223",
+      "sha256AfterMove": "9fc67688eed8777b42d3495d3d1a3ea2da16dc747beed5b1074ee54981f5a223",
+      "sha256Final": "9fc67688eed8777b42d3495d3d1a3ea2da16dc747beed5b1074ee54981f5a223"
+    },
+    {
+      "from": "src/utils/scheduleSave.ts",
+      "to": "src/schedule/scheduleSave.ts",
+      "sha256Before": "b432fa22601fc6ad6bb89e2a343462c66826c41ca491a3e7170eaec272eb37ae",
+      "sha256AfterMove": "b432fa22601fc6ad6bb89e2a343462c66826c41ca491a3e7170eaec272eb37ae",
+      "sha256Final": "b432fa22601fc6ad6bb89e2a343462c66826c41ca491a3e7170eaec272eb37ae"
+    },
+    {
+      "from": "src/utils/scheduleSave.test.ts",
+      "to": "src/schedule/scheduleSave.test.ts",
+      "sha256Before": "a062af52fe1061204e53e246e2f35afc88913347242415a655e50ca6e28a67c1",
+      "sha256AfterMove": "a062af52fe1061204e53e246e2f35afc88913347242415a655e50ca6e28a67c1",
+      "sha256Final": "a062af52fe1061204e53e246e2f35afc88913347242415a655e50ca6e28a67c1"
+    },
+    {
+      "from": "src/components/WeeklyTimetable.vue",
+      "to": "src/components/timetable/WeeklyTimetable.vue",
+      "sha256Before": "e64ee12ddf8bbad607ebcac2ebbbf4740de19bb51ce476367455dc59a0f84ed8",
+      "sha256AfterMove": "e64ee12ddf8bbad607ebcac2ebbbf4740de19bb51ce476367455dc59a0f84ed8",
+      "sha256Final": "3c626899a50fccc5404f1e0636432baa28ab5bd22bfad0c652fd6dc5b8daf8c9"
+    },
+    {
+      "from": "src/utils/weeklyTimetable.ts",
+      "to": "src/components/timetable/weeklyTimetable.ts",
+      "sha256Before": "c29865bec75749ca951cafa97691d44c89130dfca8b91bbf46b7b536758c99c3",
+      "sha256AfterMove": "c29865bec75749ca951cafa97691d44c89130dfca8b91bbf46b7b536758c99c3",
+      "sha256Final": "5363d1741eff2ca9bb1f45502e060668604495453eea56ac586ce3b6699c8004"
+    },
+    {
+      "from": "src/utils/weeklyTimetable.test.ts",
+      "to": "src/components/timetable/weeklyTimetable.test.ts",
+      "sha256Before": "2b7760602187ba50ec5fccbe7886472ab9a54e91290086bed13a975b12748b23",
+      "sha256AfterMove": "2b7760602187ba50ec5fccbe7886472ab9a54e91290086bed13a975b12748b23",
+      "sha256Final": "6bc8d73a929e848295cf9d44c5fbca411a2435b3803b004e24ecf195148156d2"
+    },
+    {
+      "from": "src/utils/fileAccess.ts",
+      "to": "src/platform/fileAccess.ts",
+      "sha256Before": "3c2db53a017099f2c009078c6f00225727522380b97106d3ac87e1b689ded9a0",
+      "sha256AfterMove": "3c2db53a017099f2c009078c6f00225727522380b97106d3ac87e1b689ded9a0",
+      "sha256Final": "9917410f7a94f9f14157a9b01382c7eccc1ceb31cf765d5bcbffa3b23c2c35ed"
+    },
+    {
+      "from": "src/utils/fileAccess.test.ts",
+      "to": "src/platform/fileAccess.test.ts",
+      "sha256Before": "bb58073f324430f2105efbe91029ae2e851e0ae00c7930cdf9f49bcd17402be6",
+      "sha256AfterMove": "bb58073f324430f2105efbe91029ae2e851e0ae00c7930cdf9f49bcd17402be6",
+      "sha256Final": "352d9e8d94d007894f05db5664a417a011f83b36809d82bccbf2949c02016737"
+    },
+    {
+      "from": "auto-imports.d.ts",
+      "to": "src/types/auto-imports.d.ts",
+      "sha256Before": "245923e9976c32c8c4d6dc7bb30b47da48e35d089ab23344d5740535ac5503f6",
+      "sha256AfterMove": "245923e9976c32c8c4d6dc7bb30b47da48e35d089ab23344d5740535ac5503f6",
+      "sha256Final": "245923e9976c32c8c4d6dc7bb30b47da48e35d089ab23344d5740535ac5503f6"
+    },
+    {
+      "from": "components.d.ts",
+      "to": "src/types/components.d.ts",
+      "sha256Before": "0a53badf8ff855e3eb00cb2bbb34a9db3a3d3d565fe2fb7db6527d9bdd9b2c02",
+      "sha256AfterMove": "0a53badf8ff855e3eb00cb2bbb34a9db3a3d3d565fe2fb7db6527d9bdd9b2c02",
+      "sha256Final": "d78074fe9e0c6aba1d428aa2acca90964bd29ebd7422f81a62f3662b480dde37"
+    },
+    {
+      "from": "scripts/perf-bench.ts",
+      "to": "scripts/bench/perf-bench.ts",
+      "sha256Before": "4ba254a2970372fa17ac10975008faa47750e39202aed1c3a4e83354dbf469ba",
+      "sha256AfterMove": "4ba254a2970372fa17ac10975008faa47750e39202aed1c3a4e83354dbf469ba",
+      "sha256Final": "0bd9494dba6c60e81e83d7000171fae78058ef068afcd60692d731e176307f1f"
+    },
+    {
+      "from": "scripts/perf-bench.test.ts",
+      "to": "scripts/bench/perf-bench.test.ts",
+      "sha256Before": "f40a538d3050f102a4a152bc5d92dbe8a8d0ef64bd23b6e9688d0a7c61c0895c",
+      "sha256AfterMove": "f40a538d3050f102a4a152bc5d92dbe8a8d0ef64bd23b6e9688d0a7c61c0895c",
+      "sha256Final": "f40a538d3050f102a4a152bc5d92dbe8a8d0ef64bd23b6e9688d0a7c61c0895c"
+    },
+    {
+      "from": "scripts/check-repository.mjs",
+      "to": "scripts/repository/check-repository.mjs",
+      "sha256Before": "f6d562f839eae889e606c681b2b5cba7828004e0dfbd92eb00937ad02e38f8d5",
+      "sha256AfterMove": "f6d562f839eae889e606c681b2b5cba7828004e0dfbd92eb00937ad02e38f8d5",
+      "sha256Final": "f6d562f839eae889e606c681b2b5cba7828004e0dfbd92eb00937ad02e38f8d5"
+    },
+    {
+      "from": "scripts/check-repository.test.mjs",
+      "to": "scripts/repository/check-repository.test.mjs",
+      "sha256Before": "718b05891d56a67eda5df06934843d7b8717d901e0c5fea20d8a0aa79fc6e927",
+      "sha256AfterMove": "718b05891d56a67eda5df06934843d7b8717d901e0c5fea20d8a0aa79fc6e927",
+      "sha256Final": "718b05891d56a67eda5df06934843d7b8717d901e0c5fea20d8a0aa79fc6e927"
+    },
+    {
+      "from": "GLOSSARY.md",
+      "to": "docs/GLOSSARY.md",
+      "sha256Before": "93fa65dcf7717741073fdfe426bbe51633e92f13eae3a3fab3169dd6463ba19f",
+      "sha256AfterMove": "93fa65dcf7717741073fdfe426bbe51633e92f13eae3a3fab3169dd6463ba19f",
+      "sha256Final": "c90af43f460ccd034616f0be7ef151b1209b163f5206140fafa41fd1f4cfdc1f"
+    },
+    {
+      "from": "docs/ADR-001.md",
+      "to": "docs/adr/ADR-001.md",
+      "sha256Before": "f4767c2979fd67cd395821eed0edb0b96dde8fbcc2aa9b165f7c6c3a0bb63c95",
+      "sha256AfterMove": "f4767c2979fd67cd395821eed0edb0b96dde8fbcc2aa9b165f7c6c3a0bb63c95",
+      "sha256Final": "fa275e745d0a0d5e35abbb742eae8349815fd0287d4af4461db85706d5cd0a09"
+    },
+    {
+      "from": "docs/ADR-002.md",
+      "to": "docs/adr/ADR-002.md",
+      "sha256Before": "bdec3fd09e6decd2e00c38eb3970b7d1e7dd04816af1e4710e03412683252f49",
+      "sha256AfterMove": "bdec3fd09e6decd2e00c38eb3970b7d1e7dd04816af1e4710e03412683252f49",
+      "sha256Final": "191de7af413715ec57a7e3ff8beb838480f0319862bb5864ec4d6f3e2842376b"
+    },
+    {
+      "from": "docs/plans/archive/CRSM-ZCODE-GOAL-WEB-2026-10-26.md",
+      "to": "docs/archive/2026-10-26/web/CRSM-ZCODE-GOAL-WEB-2026-10-26.md",
+      "sha256Before": "8ddf3630de6656fd0f833de743abcfe45c7e8ae16b351b749f42ba173a50df15",
+      "sha256AfterMove": "8ddf3630de6656fd0f833de743abcfe45c7e8ae16b351b749f42ba173a50df15",
+      "sha256Final": "bf087bd73f5f71021dc8a0f6647e4fe43267aeaac7cb0f3dceec7d1175e3ef9a"
+    },
+    {
+      "from": "docs/implementation/archive/TASKS-WEB-2026-10-26.md",
+      "to": "docs/archive/2026-10-26/web/TASKS-WEB-2026-10-26.md",
+      "sha256Before": "9f9bc22f097af52cf2647e165b3880a440f7884233d6770b0508a70bd3dcdadb",
+      "sha256AfterMove": "9f9bc22f097af52cf2647e165b3880a440f7884233d6770b0508a70bd3dcdadb",
+      "sha256Final": "9f9bc22f097af52cf2647e165b3880a440f7884233d6770b0508a70bd3dcdadb"
+    },
+    {
+      "from": "docs/implementation/archive/ACCEPTANCE-WEB-2026-10-26.md",
+      "to": "docs/archive/2026-10-26/web/ACCEPTANCE-WEB-2026-10-26.md",
+      "sha256Before": "0cc84e6bceeb91b8875eb987ae5389b4e4c143fe2389b73417b29cb9b28863f4",
+      "sha256AfterMove": "0cc84e6bceeb91b8875eb987ae5389b4e4c143fe2389b73417b29cb9b28863f4",
+      "sha256Final": "0cc84e6bceeb91b8875eb987ae5389b4e4c143fe2389b73417b29cb9b28863f4"
+    },
+    {
+      "from": "docs/plans/archive/baseline-2026-10-26/CRSM-BASELINE-AUDIT-2026-10-26.md",
+      "to": "docs/archive/2026-10-26/baseline/CRSM-BASELINE-AUDIT-2026-10-26.md",
+      "sha256Before": "ca91c252c2b99a61ac0ce61a1b187e1578c26a3dbb245a6eebb3001465361e6c",
+      "sha256AfterMove": "ca91c252c2b99a61ac0ce61a1b187e1578c26a3dbb245a6eebb3001465361e6c",
+      "sha256Final": "5247f8bee5f3ea08399c03f1b91eeec3c24f4c17d82f3c5e86ced7733cb9ff72"
+    },
+    {
+      "from": "docs/plans/archive/baseline-2026-10-26/audit-baseline.mjs",
+      "to": "docs/archive/2026-10-26/baseline/audit-baseline.mjs",
+      "sha256Before": "8466626065cb6aebad547536fe25bfc8efa88bf5b9d51cee6a100e889e89a637",
+      "sha256AfterMove": "8466626065cb6aebad547536fe25bfc8efa88bf5b9d51cee6a100e889e89a637",
+      "sha256Final": "6c616d672a2ac88da936b815feafe75890f26b010bda52592ea7e5e9ffbae19d"
+    },
+    {
+      "from": "docs/plans/archive/baseline-2026-10-26/audit-baseline-results.json",
+      "to": "docs/archive/2026-10-26/baseline/audit-baseline-results.json",
+      "sha256Before": "25b12270039b5cadc689860c2262722f5d8ae3602bf6c2a366f7f70716a544be",
+      "sha256AfterMove": "25b12270039b5cadc689860c2262722f5d8ae3602bf6c2a366f7f70716a544be",
+      "sha256Final": "25b12270039b5cadc689860c2262722f5d8ae3602bf6c2a366f7f70716a544be"
+    }
+  ],
+  "removedEmptyDirectories": [
+    "src/templates",
+    "docs/architecture",
+    "docs/implementation/archive",
+    "docs/plans/archive/baseline-2026-10-26",
+    "docs/plans/archive"
+  ],
+  "updatedInPlace": [
+    {
+      "path": "README.md",
+      "sha256Final": "79cd428bfc6f5a8f86ebbf1bfd5bc6ca4fe93faea88ef5c839d2851789db7c80"
+    },
+    {
+      "path": "docs/PROJECT-GUIDE.md",
+      "sha256Final": "e763f173393c988644fab45569b99e7bc035ec7814c0412b57519f765f0427e4"
+    },
+    {
+      "path": "docs/README.md",
+      "sha256Final": "5ce9d620746484fcc988a1ad649c6f08408df80f3e4c004c74a795c5a61374a4"
+    },
+    {
+      "path": "docs/SRS.md",
+      "sha256Final": "8a53540913e8ed5079d321115747fe0df77209fb905220963568cf118e14d90c"
+    },
+    {
+      "path": "docs/implementation/ACCEPTANCE.md",
+      "sha256Final": "4d1eb12835642ba8f794a2361ccd70365eb305513192ee4be4f67b9be233f7c0"
+    },
+    {
+      "path": "docs/implementation/TASKS.md",
+      "sha256Final": "f0ca736fc37fb16c3de8243348571b1fde8de5b8a917b36628e94d09370b0930"
+    },
+    {
+      "path": "docs/implementation/VERIFICATION.md",
+      "sha256Final": "7e76d9394c3bb6416c47f31c90141a5ac34a6979c522a88aa18350b3fc48b66f"
+    },
+    {
+      "path": "docs/plans/CRSM-FRONTEND-IMPROVEMENT-PLAN.md",
+      "sha256Final": "e666b672eada033b49245b338f5cab095f16c8a92ebfed08be5eef02aa98bf54"
+    },
+    {
+      "path": "package.json",
+      "sha256Final": "72bb2f5a976834eb2d75fa33608fe51417f350bf6d666f69c606929df5cc0f3a"
+    },
+    {
+      "path": "scripts/build-learning-html.py",
+      "sha256Final": "6f3a265372a12f2a5653ec59707cfc22fe37b5d2817688fa6d2a68b1453dda07"
+    },
+    {
+      "path": "scripts/test-build-learning-html.py",
+      "sha256Final": "c97e3fc0644de36a4d6c55005f838f96d89b67ffe625b70ded8dcecb9439539a"
+    },
+    {
+      "path": "src/algorithms/timetableStatus.ts",
+      "sha256Final": "dbd0184b70f9ef3888884f5b6f5e72f1c242c62c7854ca29cf0a2b8ddbffb885"
+    },
+    {
+      "path": "src/components/ManualAdjustDialog.vue",
+      "sha256Final": "14239d478e21c9113f121bfbc47413fe2eeaeb07f6f7bc95e1f8305247baf8e3"
+    },
+    {
+      "path": "src/components/ScheduleSnapshotsCard.vue",
+      "sha256Final": "c13d9743b12820e5f2b0320e34e9bfb6950db5b17002c286318be971fe83eaba"
+    },
+    {
+      "path": "src/db/batchImportService.ts",
+      "sha256Final": "2e3413d9f2bc0bc16b4c67da3134d42401d62b3344a29640be4783e4e3a1c21e"
+    },
+    {
+      "path": "src/db/dataRevision.test.ts",
+      "sha256Final": "5ae6c54489099c58a48813fa5690f6c6ac26e61669ea2bad148d0bf7543c70ac"
+    },
+    {
+      "path": "src/db/importService.test.ts",
+      "sha256Final": "09a1026d9f9d7e79b2ce4e97fd5a45dc4feb3a91f6daea9f3ff239d82186f024"
+    },
+    {
+      "path": "src/db/importService.ts",
+      "sha256Final": "2c43aebd0521f18b6e2d1085eddef767c489a2db7f15bc556c1abc4c47f8934a"
+    },
+    {
+      "path": "src/db/scheduleService.test.ts",
+      "sha256Final": "de74a4271ae190ae9d4f0e216350c6fe1c45d4dd937f61510c0fea0a099f708d"
+    },
+    {
+      "path": "src/db/schema.ts",
+      "sha256Final": "4dd158a8ca8aed041ecb2e80a895fa4a025e659c7cbad2dfe50c63010616248f"
+    },
+    {
+      "path": "src/db/snapshotService.test.ts",
+      "sha256Final": "295a2ad1623b28f6d23e543512c7fba22e870cc496ed58f81841d3223ac74491"
+    },
+    {
+      "path": "src/db/snapshotService.ts",
+      "sha256Final": "7d121abe9c4a05bb3b69fb3c2558aad96bb5e9d174423ae80dc355dc0f0bc097"
+    },
+    {
+      "path": "src/views/CoursesView.vue",
+      "sha256Final": "32447fcd62d92f7d846f31e1941f5332758d8c57d9d526ff5ffe66ab2c968afe"
+    },
+    {
+      "path": "src/views/DataManagementView.vue",
+      "sha256Final": "82d5879b3bc62a67d1aa306ffd7340dede23bb8db87163a60256e3774b41875f"
+    },
+    {
+      "path": "src/views/ScheduleView.vue",
+      "sha256Final": "52318657774cf048ee64e87eae6a371dad0dcd30e54b74912d1e6c59b7b1810a"
+    },
+    {
+      "path": "tsconfig.json",
+      "sha256Final": "c4d89c8ce73df760b4832b72339952151e93f529a0d770ce431562551af6a122"
+    },
+    {
+      "path": "tsconfig.test.json",
+      "sha256Final": "c40c449b4f0a07826fe9a1069c600c3a13e9659fd0be3860d6197532980232a2"
+    },
+    {
+      "path": "vite.config.ts",
+      "sha256Final": "3f8535f961df2583daa701a81adc3f42ea97ebc734344269be91a789f0a518a4"
+    },
+    {
+      "path": "vitest.bench.config.ts",
+      "sha256Final": "7c75b68d078a6a57bb91542e42757fbdb8d3fd6b825b9b9800f6f57671793cdd"
+    }
+  ]
+}

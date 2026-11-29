@@ -16,8 +16,8 @@
  */
 import * as XLSX from 'xlsx-js-style'
 import type { CourseKind } from '../db/schema'
-import { sectionNumber } from './sectionOrder'
-import { parseWeekList, WeekParseError, type WeekRange } from './weekParser'
+import { sectionNumber } from '../utils/sectionOrder'
+import { parseWeekList, WeekParseError, type WeekRange } from '../utils/weekParser'
 
 export interface ParsedCourse {
   courseNo: string

@@ -4,8 +4,6 @@
     "types": ["node"]
   },
   "include": [
-    "auto-imports.d.ts",
-    "components.d.ts",
     "src/**/*.ts",
     "src/**/*.vue",
     "scripts/**/*.ts",

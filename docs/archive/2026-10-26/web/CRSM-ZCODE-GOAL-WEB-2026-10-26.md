@@ -19,8 +19,8 @@ PS：修改内容
 
 1. `docs/plans/CRSM-FULLSTACK-OPTIMIZATION-PLAN.md`：完整范围、技术方案、数据/算法/事务设计、M0～M9、A01～A32 和完成标准。
 2. `docs/plans/CRSM-BASELINE-AUDIT-2026-10-26.md`：当前实现、原始需求对照、已复现问题和验证边界。
-3. `docs/plans/archive/baseline-2026-10-26/`：旧算法的只读探针及合成输入结果，仅作历史证据。
-4. `GLOSSARY.md`、当前 README、`docs/SRS.md`、ADR、troubleshooting，以及实际源码和测试。
+3. [同日基线归档](../baseline/)：旧算法的只读探针及合成输入结果，仅作历史证据。
+4. 项目术语、README、SRS、ADR、排障文档，以及当时的源码和测试。现行入口见 [文档导航](../../../README.md)。
 5. 有必要时用 `git show a3053ba:docs/SRS.md` 和历史开发计划复核最早要求。
 
 审查基线是 `38aaa2b`。如果代码已变化，先核对差异并更新审查结论，不回退我的现有工作。旧文档描述当时的单机/教学阶段；本目标明确改为全栈和 AI 先完成，F04 手调也纳入实现，不再沿用旧交接里的暂缓安排。其他与本目标兼容的仓库规范继续遵守。

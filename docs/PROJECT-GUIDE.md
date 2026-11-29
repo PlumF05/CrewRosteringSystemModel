@@ -2,7 +2,7 @@
 
 > 目标读者：懂一点后端（数据库、事务、HTTP），但**几乎没写过前端**的你。
 > 读法：第 1~3 章建立全貌 → 第 4~5 章逐流程跟代码 → 第 6~8 章理解设计思想与逐文件导读。
-> 所有代码引用都是真实路径与真实行为，可边读边打开对照。术语见 [GLOSSARY](../GLOSSARY.md)。
+> 所有代码引用都是真实路径与真实行为，可边读边打开对照。术语见 [GLOSSARY](GLOSSARY.md)。
 > 本文讲解现行源码；测试数量、性能与交付状态以 [验证台账](implementation/VERIFICATION.md) 的对应日期记录为准。干净机器断网安装、桌面系统对话框和升级卸载仍待最终验收。
 
 ---
@@ -52,8 +52,11 @@ src/
 ├─ db/           数据层（仓储 + 各业务服务：事务/版本/校验都在这）
 ├─ workers/      排班计算线程
 ├─ views/        页面（路由懒加载：进哪个页才下载哪个页的代码）
-├─ components/   从大页面拆出的组件（手调对话框/快照卡片）
-├─ utils/        工具（课表解析/周次解析/节次轴/导出）
+├─ components/   周课表、手调对话框、快照卡片与表单
+├─ spreadsheets/ 课表解析与排班或快照导出
+├─ schedule/     排班网格、差异对比与保存数据转换
+├─ platform/     Tauri 文件访问与浏览器回退
+├─ utils/        周次解析、节次序号和枚举文案
 └─ layouts/      侧边栏 + 顶栏骨架
 ```
 
@@ -84,7 +87,7 @@ views（页面）→ db/业务服务 → repositories（仓储）→ Dexie（Ind
 
 ### 5.1 导入一份课表（原子性 + 自动归档）
 
-文件：`src/views/CoursesView.vue` → `src/db/importService.ts` → `src/utils/courseParser.ts`
+文件：`src/views/CoursesView.vue` → `src/db/importService.ts` → `src/spreadsheets/courseParser.ts`
 
 ```
 选文件 → parseTimetableWorkbook(字节)              ← 固定学院格式：合并单元格展开、周次"5-17周单周"解析
@@ -152,7 +155,7 @@ views（页面）→ db/业务服务 → repositories（仓储）→ Dexie（Ind
 
 当前增量入口在主线程调用 `incrementalSchedule`，内部仍调用 `scheduleAll` 求解周期，再在输出中保持范围外基准；只支持各周独立模式。它优先减少改动，不是仅计算变动节点的通用增量求解器，也没有全量 Worker 的取消/进度能力。
 
-### 5.5 导出与隐私（`src/utils/scheduleExport.ts`、`snapshotExport.ts`）
+### 5.5 导出与隐私（`src/spreadsheets/scheduleExport.ts`、`snapshotExport.ts`）
 
 单周/多周（每周一张排班表，含电话时另附明细 sheet）/快照（用快照里固化的姓名与规则）三种导出。隐私和文本边界由测试逐单元格扫描验证：
 
@@ -222,9 +225,9 @@ views（页面）→ db/业务服务 → repositories（仓储）→ Dexie（Ind
 
 `scheduleJob.ts` 是全量生成的纯计算内核（生成→改良→评价三阶段，发进度回调）；`scheduleWorker.ts` 是薄壳（收 run 消息、回 progress/result，**不 import 任何 db**）；`scheduleClient.ts` 管生命周期：jobId 递增 + 闭包 done 标志双重防迟到消息、取消=terminate、超时自动取消。环境不支持 Worker 时回退主线程同一内核，同步回退不具备真正并行中断能力。
 
-### utils/ 四个工具
+### 课表、排班和文件工具
 
-`courseParser.ts`（固定学院网格解析）；`weekParser.ts`（“1-4周,5-17周单周”→区间数组）；`sectionOrder.ts`（序号轴，见 6.2）；`scheduleExport.ts`（见 5.5，固定标准带样式布局，电话按开关控制）。
+`spreadsheets/` 维护学院网格解析与带样式的 Excel 导出。`schedule/` 根据规则和历史排班推导网格，负责差异对比及保存数据转换。`components/timetable/` 负责周课表和连续节次排布，`platform/` 封装文件选择与保存。`utils/` 存放跨模块共用的周次解析、节次序号和文案。
 
 ### views/ 六个页面
 

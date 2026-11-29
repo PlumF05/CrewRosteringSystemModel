@@ -18,7 +18,7 @@
 import { assistantRepo, courseRepo, operationLogRepo } from './repositories'
 import { db } from './database'
 import type { Course, Identity } from './schema'
-import type { ParsedCourse, TimetableParseResult } from '../utils/courseParser'
+import type { ParsedCourse, TimetableParseResult } from '../spreadsheets/courseParser'
 import { deriveImportStatus, type TimetableStatusRecord } from '../algorithms/timetableStatus'
 import { withDataRevision } from './dataRevision'
 

@@ -48,18 +48,27 @@ export interface PickedFileSource {
   read: () => Promise<Uint8Array>
 }
 
+async function pickXlsxSources(multiple: boolean): Promise<PickedFileSource[] | null> {
+  if (!isTauri) return null
+  const { open } = await import('@tauri-apps/plugin-dialog')
+  const { readFile } = await import('@tauri-apps/plugin-fs')
+  const picked = await open({ multiple, filters: XLSX_FILTER })
+  if (picked === null || (!multiple && typeof picked !== 'string')) return null
+  const paths = Array.isArray(picked) ? picked : [picked]
+  return paths.map(path => ({ name: path.split(/[\\/]/).pop() ?? path, read: () => readFile(path) }))
+}
+
+async function readPickedFile(source: PickedFileSource): Promise<PickedFile> {
+  return { name: source.name, data: await source.read() }
+}
+
 /**
  * Tauri：弹出系统「打开」对话框并读取所选 xlsx。
  * @returns 所选文件；null=用户取消或非 Tauri 环境（调用方走 <input type="file"> 回退）
  */
 export async function openXlsx(): Promise<PickedFile | null> {
-  if (!isTauri) return null
-  const { open } = await import('@tauri-apps/plugin-dialog')
-  const { readFile } = await import('@tauri-apps/plugin-fs')
-  const picked = await open({ multiple: false, filters: XLSX_FILTER })
-  if (typeof picked !== 'string') return null
-  const data = await readFile(picked)
-  return { name: picked.split(/[\\/]/).pop() ?? picked, data }
+  const source = (await pickXlsxSources(false))?.[0]
+  return source ? readPickedFile(source) : null
 }
 
 /**
@@ -70,18 +79,9 @@ export async function openXlsx(): Promise<PickedFile | null> {
 export function openXlsxMultiple(options: { lazy: true }): Promise<PickedFileSource[] | null>
 export function openXlsxMultiple(options?: { lazy?: false }): Promise<PickedFile[] | null>
 export async function openXlsxMultiple(options: { lazy?: boolean } = {}): Promise<Array<PickedFile | PickedFileSource> | null> {
-  if (!isTauri) return null
-  const { open } = await import('@tauri-apps/plugin-dialog')
-  const { readFile } = await import('@tauri-apps/plugin-fs')
-  const picked = await open({ multiple: true, filters: XLSX_FILTER })
-  if (picked === null) return null
-  const paths = Array.isArray(picked) ? picked : [picked]
-  if (options.lazy) {
-    return paths.map(path => ({ name: path.split(/[\\/]/).pop() ?? path, read: () => readFile(path) }))
-  }
+  const sources = await pickXlsxSources(true)
+  if (!sources || options.lazy) return sources
   const out: PickedFile[] = []
-  for (const p of paths) {
-    out.push({ name: p.split(/[\\/]/).pop() ?? p, data: await readFile(p) })
-  }
+  for (const source of sources) out.push(await readPickedFile(source))
   return out
 }

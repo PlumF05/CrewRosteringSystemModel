@@ -11,7 +11,7 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
-    AssistantForm: typeof import('./src/components/AssistantForm.vue')['default']
+    AssistantForm: typeof import('./../components/AssistantForm.vue')['default']
     ElAlert: typeof import('element-plus/es')['ElAlert']
     ElAside: typeof import('element-plus/es')['ElAside']
     ElButton: typeof import('element-plus/es')['ElButton']
@@ -48,12 +48,12 @@ declare module 'vue' {
     ElTabs: typeof import('element-plus/es')['ElTabs']
     ElTag: typeof import('element-plus/es')['ElTag']
     ElTooltip: typeof import('element-plus/es')['ElTooltip']
-    HelpDrawer: typeof import('./src/components/HelpDrawer.vue')['default']
-    ManualAdjustDialog: typeof import('./src/components/ManualAdjustDialog.vue')['default']
+    HelpDrawer: typeof import('./../components/HelpDrawer.vue')['default']
+    ManualAdjustDialog: typeof import('./../components/ManualAdjustDialog.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
-    ScheduleSnapshotsCard: typeof import('./src/components/ScheduleSnapshotsCard.vue')['default']
-    WeeklyTimetable: typeof import('./src/components/WeeklyTimetable.vue')['default']
+    ScheduleSnapshotsCard: typeof import('./../components/ScheduleSnapshotsCard.vue')['default']
+    WeeklyTimetable: typeof import('./../components/timetable/WeeklyTimetable.vue')['default']
   }
   export interface GlobalDirectives {
     vLoading: typeof import('element-plus/es')['ElLoadingDirective']

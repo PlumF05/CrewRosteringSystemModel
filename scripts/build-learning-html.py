@@ -86,7 +86,7 @@ def md_to_html(text, source, output):
 SECTIONS = [
     ('guide',   '① 项目指导书', 'docs/PROJECT-GUIDE.md', '零基础入口：项目是什么、技术栈白话、数据模型、六大流程跟代码、设计思想、逐文件导读、上手任务'),
     ('learn',   '② 学习路线', 'docs/LEARNING-GUIDE.md', '按当前源码学习数据、导入、排班、事务、测试与桌面交付'),
-    ('glossary','③ 业务术语表', 'GLOSSARY.md', '排班领域的精确用语与"避免使用"注记（例如节次≠节次序号）'),
+    ('glossary','③ 业务术语表', 'docs/GLOSSARY.md', '排班领域的精确用语与"避免使用"注记（例如节次≠节次序号）'),
     ('accept',  '④ 验收矩阵', 'docs/implementation/ACCEPTANCE.md', 'FE-01~24 验收状态、原始需求 F01~F08 映射、基线缺陷 P01~P08 核销'),
     ('verify',  '⑤ 验证台账', 'docs/implementation/VERIFICATION.md', '按日期查看实际命令、结果与边界；历史记录不代替当前验证'),
     ('trouble', '⑥ 排障手册', 'docs/troubleshooting.md', '真实踩坑：现象→根因→解决→教训'),
@@ -102,8 +102,8 @@ def render_sections(output):
             body = []
             for relative, heading in [
                 ('docs/adr/0001-retain-frontend-desktop.md', 'ADR-0001 保留纯前端业务与本地桌面架构'),
-                ('docs/ADR-001.md', 'ADR-001 技术选型与架构决策'),
-                ('docs/ADR-002.md', 'ADR-002 前端框架、排班算法与撤销/重做机制选型'),
+                ('docs/adr/ADR-001.md', 'ADR-001 技术选型与架构决策'),
+                ('docs/adr/ADR-002.md', 'ADR-002 前端框架、排班算法与撤销/重做机制选型'),
             ]:
                 src = ROOT / relative
                 body.append(f'<h3>{esc(heading)}</h3>')

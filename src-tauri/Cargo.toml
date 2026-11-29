@@ -1,6 +1,6 @@
 [package]
 name = "crsm"
-version = "0.1.0"
+version = "0.2.0"
 description = "学院行政办助理排班系统"
 authors = ["PlumF"]
 license = "MIT"

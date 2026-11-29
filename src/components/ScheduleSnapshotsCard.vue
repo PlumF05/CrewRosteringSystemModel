@@ -14,7 +14,7 @@ import {
   type SnapshotWeekDiff,
 } from '../db/snapshotService'
 import { getDataRevision } from '../db/dataRevision'
-import { isTauri, saveXlsx } from '../utils/fileAccess'
+import { isTauri, saveXlsx } from '../platform/fileAccess'
 import type { ScheduleSnapshot } from '../db/schema'
 
 const emit = defineEmits<{ restored: [] }>()
@@ -100,7 +100,7 @@ async function doSnapDelete(row: ScheduleSnapshot) {
 
 async function doSnapExport(row: ScheduleSnapshot) {
   try {
-    const { buildSnapshotExportBuffer } = await import('../utils/snapshotExport')
+    const { buildSnapshotExportBuffer } = await import('../spreadsheets/snapshotExport')
     const safe = row.label.replace(/[\\/:*?"<>|]/g, '_').slice(0, 30)
     const fileName = `快照-${safe}.xlsx`
     const buffer = buildSnapshotExportBuffer(row)

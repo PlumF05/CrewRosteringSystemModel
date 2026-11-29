@@ -32,16 +32,16 @@
 | --- | --- |
 | [项目指导书](PROJECT-GUIDE.md) | 初学者的技术概念、七张表、业务调用链与逐文件导读 |
 | [学习路线](LEARNING-GUIDE.md) | 按模块阅读和练习；不是待开发清单或逐模块暂停协议 |
-| [业务术语](../GLOSSARY.md) | 对齐节次/序号、锁定/来源、缺口/违规、输入快照/命名快照等当前概念；旧 Web 词条见归档 |
+| [业务术语](GLOSSARY.md) | 对齐节次/序号、锁定/来源、缺口/违规、输入快照/命名快照等当前概念；旧 Web 词条见归档 |
 | [排障手册](troubleshooting.md) | 历史缺陷的复现、根因、修改与教训 |
-| [ADR-001](ADR-001.md)、[ADR-002](ADR-002.md) | 早期选型及后续修订；实现已演进时，以现行源码和最新决策为准 |
+| [ADR-001](adr/ADR-001.md)、[ADR-002](adr/ADR-002.md) | 早期选型及后续修订；实现已演进时，以现行源码和最新决策为准 |
 | [变更记录](../CHANGELOG.md) | 已记录的版本变更；未提交工作不能只凭此文件判断 |
 | [检查记录目录](reviews/) | 按日期保存的检查、修复、截图和目录盘点证据 |
 
 ## 历史材料
 
-- [2026-10-26 修改前基线](plans/archive/baseline-2026-10-26/CRSM-BASELINE-AUDIT-2026-10-26.md)、[诊断探针](plans/archive/baseline-2026-10-26/audit-baseline.mjs) 与 [当时输出](plans/archive/baseline-2026-10-26/audit-baseline-results.json)：解释最初发现的问题。探针中的反例不是需要保留的正确行为，旧输出也不是当前测试结果；不要把历史探针当日常验证命令。
-- [旧 Web 执行目标](plans/archive/CRSM-ZCODE-GOAL-WEB-2026-10-26.md) 与 [旧任务](implementation/archive/TASKS-WEB-2026-10-26.md)、[旧验收](implementation/archive/ACCEPTANCE-WEB-2026-10-26.md)：已停止执行，保留为设计演变记录。里面提及的后端文件、全栈方案或临时路径可能已经移除，不能照此重新部署后端。
+- [2026-10-26 修改前基线](archive/2026-10-26/baseline/CRSM-BASELINE-AUDIT-2026-10-26.md)、[诊断探针](archive/2026-10-26/baseline/audit-baseline.mjs) 与 [当时输出](archive/2026-10-26/baseline/audit-baseline-results.json)：解释最初发现的问题。探针中的反例不是需要保留的正确行为，旧输出也不是当前测试结果；不要把历史探针当日常验证命令。
+- [旧 Web 执行目标](archive/2026-10-26/web/CRSM-ZCODE-GOAL-WEB-2026-10-26.md) 与 [旧任务](archive/2026-10-26/web/TASKS-WEB-2026-10-26.md)、[旧验收](archive/2026-10-26/web/ACCEPTANCE-WEB-2026-10-26.md)：已停止执行，保留为设计演变记录。里面提及的后端文件、全栈方案或临时路径可能已经移除，不能照此重新部署后端。
 - `reviews/` 的日期报告保留当时状态。例如“依赖仍待同步”可能已被之后的验证记录解决；先查最新任务与验证台账。
 
 ## 文档汇编工具（可选）

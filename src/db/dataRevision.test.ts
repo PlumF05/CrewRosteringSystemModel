@@ -12,7 +12,7 @@ import { db } from './database'
 import { assistantRepo, courseRepo, operationLogRepo } from './repositories'
 import { importTimetableForStudent } from './importService'
 import { StaleDataError, getDataRevision, withDataRevision } from './dataRevision'
-import type { ParsedCourse } from '../utils/courseParser'
+import type { ParsedCourse } from '../spreadsheets/courseParser'
 
 function pc(over: Partial<ParsedCourse> = {}): ParsedCourse {
   return {

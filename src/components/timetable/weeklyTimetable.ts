@@ -1,6 +1,6 @@
-import type { Course } from '../db/schema'
-import { sectionOrdinalRange } from './sectionOrder'
-import { weekInRanges } from './weekParser'
+import type { Course } from '../../db/schema'
+import { sectionOrdinalRange } from '../../utils/sectionOrder'
+import { weekInRanges } from '../../utils/weekParser'
 
 interface TimetableCard {
   courses: Course[]

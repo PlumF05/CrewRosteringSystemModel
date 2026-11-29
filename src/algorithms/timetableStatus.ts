@@ -61,7 +61,7 @@ export const TIMETABLE_STATUS_LABEL: Record<TimetableStatus, string> = {
  * - 否则 → ready
  */
 export function deriveImportStatus(
-  courses: Array<Pick<import('../utils/courseParser').ParsedCourse, 'sectionText'>>,
+  courses: Array<Pick<import('../spreadsheets/courseParser').ParsedCourse, 'sectionText'>>,
   hasPendingTimeCourses = false,
 ): TimetableStatusRecord {
   if (courses.length === 0 && !hasPendingTimeCourses) return 'confirmed_empty'

@@ -9,7 +9,7 @@ import { db } from './database'
 import { assistantRepo, configRepo, courseRepo, dutyScheduleRepo } from './repositories'
 import { addManualAssignment } from './manualAdjustService'
 import { createNamedSnapshot, deleteSnapshot, listSnapshots, restoreSnapshot, snapshotDiff } from './snapshotService'
-import { buildSnapshotExportBuffer } from '../utils/snapshotExport'
+import { buildSnapshotExportBuffer } from '../spreadsheets/snapshotExport'
 import { getDataRevision } from './dataRevision'
 import { DEFAULT_RULES, type SchedulingRules } from '../algorithms/types'
 
